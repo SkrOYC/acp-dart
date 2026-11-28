@@ -79,8 +79,12 @@ class _HttpPeer {
 }
 
 class _Startup {
-  _Startup() {
-    app
+  _Startup({bool delegate = false, void Function()? beforeConnect})
+    : app = _DecoratingAgent(
+        delegate: delegate ? agent() : null,
+        beforeConnect: beforeConnect,
+      ) {
+    (app.delegate ?? app)
         .onRequest('initialize', (_, _) async {
           initializing.complete();
           await allowInitialize.future;
@@ -97,7 +101,7 @@ class _Startup {
     });
   }
 
-  final app = _DecoratingAgent();
+  final _DecoratingAgent app;
   final initializing = Completer<void>();
   final allowInitialize = Completer<void>();
   final started = Completer<AppContext>();
@@ -113,6 +117,10 @@ class _Startup {
 }
 
 class _DecoratingAgent extends AgentApp {
+  _DecoratingAgent({this.delegate, this.beforeConnect});
+
+  final AgentApp? delegate;
+  final void Function()? beforeConnect;
   int connectCalls = 0;
   bool rejectNextConnect = false;
   final incomingMethods = <String>[];
@@ -124,18 +132,18 @@ class _DecoratingAgent extends AgentApp {
       rejectNextConnect = false;
       throw StateError('Connect override rejected the connection');
     }
-    return super.connect(
-      AcpStream(
-        readable: stream.readable.map((message) {
-          if (message['method'] case final String method) {
-            incomingMethods.add(method);
-          }
-          return message;
-        }),
-        writable: stream.writable,
-        send: stream.send,
-      ),
+    beforeConnect?.call();
+    final decorated = AcpStream(
+      readable: stream.readable.map((message) {
+        if (message['method'] case final String method) {
+          incomingMethods.add(method);
+        }
+        return message;
+      }),
+      writable: stream.writable,
+      send: stream.send,
     );
+    return delegate?.connect(decorated) ?? super.connect(decorated);
   }
 }
 
@@ -168,12 +176,20 @@ Stream<Map<String, dynamic>> _sseMessages(HttpClientResponse response) => utf8
     .map((line) => jsonDecode(line.substring(6)) as Map<String, dynamic>);
 
 void main() {
-  for (final useFactory in [false, true]) {
+  for (final (useFactory, delegate) in [
+    (false, false),
+    (true, false),
+    (false, true),
+    (true, true),
+  ]) {
     final binding = useFactory ? 'createAgent' : 'agent';
+    final override = delegate
+        ? 'delegates a wrapped stream'
+        : 'wraps its stream';
     test(
-      'HTTP $binding binding preserves startup for an app that wraps its stream',
+      'HTTP $binding binding preserves startup for an app that $override',
       () async {
-        final startup = _Startup();
+        final startup = _Startup(delegate: delegate);
         final peer = _HttpPeer(
           await _serve(startup.app, useFactory: useFactory),
         );
@@ -213,9 +229,9 @@ void main() {
     );
 
     test(
-      'WebSocket $binding binding preserves startup for an app that wraps its stream',
+      'WebSocket $binding binding preserves startup for an app that $override',
       () async {
-        final startup = _Startup();
+        final startup = _Startup(delegate: delegate);
         final server = await _serve(startup.app, useFactory: useFactory);
         final socket = await WebSocket.connect(_uri(server, 'ws').toString());
         addTearDown(socket.close);
@@ -248,6 +264,42 @@ void main() {
       },
     );
   }
+
+  test(
+    'only the connection returned by the override waits for initialize',
+    () async {
+      final directInput = StreamController<Map<String, dynamic>>();
+      final directOutput = StreamController<Map<String, dynamic>>();
+      final directMessage = directOutput.stream.first;
+      final directApp = agent().onConnect(
+        (context) => context.notify('_direct'),
+      );
+      AppContext? direct;
+      addTearDown(() async {
+        direct?.close();
+        await directInput.close();
+        await directOutput.close();
+      });
+      final startup = _Startup(
+        delegate: true,
+        beforeConnect: () {
+          direct = directApp.connect(
+            AcpStream(
+              readable: directInput.stream,
+              writable: directOutput.sink,
+            ),
+          );
+        },
+      );
+      final peer = _HttpPeer(await _serve(startup.app));
+      final initialized = peer.initialize();
+      await startup.initializing.future.timeout(_timeout);
+      expect((await directMessage.timeout(_timeout))['method'], '_direct');
+      await startup.releaseHandshake();
+      final (_, response) = await initialized;
+      expect(response['result'], {'protocolVersion': 1});
+    },
+  );
 
   test(
     'a reused app starts direct connections during a network handshake',
