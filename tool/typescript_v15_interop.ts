@@ -3,38 +3,6 @@ import { Readable, Writable } from "node:stream";
 
 import { loadPeerSdk, type AnyMessage } from "./typescript_peer/sdk.ts";
 
-type SessionMessage =
-  | { kind: "stop"; response: { stopReason: string } }
-  | {
-      kind: "session_update";
-      notification: { update: { sessionUpdate: string } };
-    };
-
-type ActiveSession = {
-  sessionId: string;
-  prompt(
-    prompt: string,
-    options?: { cancellationSignal?: AbortSignal },
-  ): Promise<{ stopReason: string }>;
-  nextUpdate(): Promise<SessionMessage>;
-};
-
-type ClientContext = {
-  request<T = unknown>(method: string, params: object): Promise<T>;
-  notify(method: string, params: object): Promise<void>;
-  buildSession(cwd: string): {
-    withSession<T>(
-      operation: (session: ActiveSession) => Promise<T>,
-    ): Promise<T>;
-  };
-};
-
-type PermissionContext = {
-  params: {
-    options: Array<{ kind: string; optionId: string }>;
-  };
-};
-
 const root = process.env.ACP_DART_ROOT;
 if (!root) {
   throw new Error("Set ACP_DART_ROOT");
@@ -75,17 +43,14 @@ try {
   agentStdin.write("{malformed-json}\n");
   const app = acp
     .client({ name: "typescript-stdio-interop" })
-    .onRequest(
-      acp.methods.client.session.requestPermission,
-      (ctx: PermissionContext) => {
-        permissionRequests++;
-        const option = ctx.params.options.find((item: { kind: string }) =>
-          item.kind.startsWith("allow"),
-        );
-        if (!option) throw new Error("Agent did not offer an allow option");
-        return { outcome: { outcome: "selected", optionId: option.optionId } };
-      },
-    );
+    .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
+      permissionRequests++;
+      const option = ctx.params.options.find((item: { kind: string }) =>
+        item.kind.startsWith("allow"),
+      );
+      if (!option) throw new Error("Agent did not offer an allow option");
+      return { outcome: { outcome: "selected", optionId: option.optionId } };
+    });
 
   const transport = acp.ndJsonStream(input, output);
   const transportWriter = transport.writable.getWriter();
@@ -116,7 +81,7 @@ try {
     promptResponse: { stopReason: string };
     sessionCancelStopReason: string;
     cancellationStopReason: string;
-  } = await app.connectWith(observedTransport, async (ctx: ClientContext) => {
+  } = await app.connectWith(observedTransport, async (ctx) => {
     const initialized = await ctx.request<{ protocolVersion: number }>(
       acp.methods.agent.initialize,
       {

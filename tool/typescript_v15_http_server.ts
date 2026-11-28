@@ -2,38 +2,23 @@ import { createServer } from "node:http";
 import { Readable, Writable } from "node:stream";
 
 import { listenForPeerWebSocket } from "./typescript_peer/listen.ts";
-import { loadPeerSdk } from "./typescript_peer/sdk.ts";
-
-interface PromptParams {
-  readonly sessionId: string;
-  readonly prompt: Array<{ readonly type: string; readonly text?: string }>;
-}
-
-interface CancelParams {
-  readonly sessionId: string;
-}
-
-interface RequestContext<Params> {
-  readonly params: Params;
-  readonly signal: AbortSignal;
-  readonly client: {
-    request<Response>(method: string, params: object): Promise<Response>;
-    notify(method: string, params: object): Promise<void>;
-  };
-}
+import { loadPeerSdk, type PromptParams } from "./typescript_peer/sdk.ts";
 
 interface Deferred {
   readonly promise: Promise<void>;
   resolve(): void;
 }
 
-const {
-  acp,
-  server: { AcpServer },
-  node: { createNodeHttpHandler },
-} = await loadPeerSdk();
+const { acp, published, createServer: bindAcpServer } = await loadPeerSdk();
 
-const permissionOutcomes: string[] = [];
+const callbacks = new Map<
+  string,
+  {
+    readonly sessionId: string;
+    readonly permission: string;
+    readonly content: string;
+  }
+>();
 const requestCounts = {
   cookie: 0,
   authenticated: 0,
@@ -65,7 +50,7 @@ function deferred(): Deferred {
 function promptText(params: PromptParams): string {
   return params.prompt
     .filter((block) => block.type === "text")
-    .map((block) => block.text ?? "")
+    .map((block) => (typeof block.text === "string" ? block.text : ""))
     .join("");
 }
 
@@ -94,7 +79,14 @@ function createAgent() {
     .agent({ name: "typescript-v1.5-stress-agent" })
     .onRequest(acp.methods.agent.initialize, ({ params }) => {
       requestCounts.initialize += 1;
-      supportsSubagents = params.clientCapabilities?.subagents != null;
+      const capabilities = params.clientCapabilities;
+      supportsSubagents =
+        published &&
+        typeof capabilities === "object" &&
+        capabilities !== null &&
+        "subagents" in capabilities &&
+        typeof capabilities.subagents === "object" &&
+        capabilities.subagents !== null;
       return {
         protocolVersion: acp.PROTOCOL_VERSION,
         agentCapabilities: { loadSession: false },
@@ -107,94 +99,92 @@ function createAgent() {
       sessions.add(sessionId);
       return { sessionId };
     })
-    .onRequest(
-      acp.methods.agent.session.prompt,
-      async (context: RequestContext<PromptParams>) => {
-        requestCounts.prompt += 1;
-        const { sessionId } = context.params;
-        if (!sessions.has(sessionId)) {
-          throw acp.RequestError.resourceNotFound(sessionId);
-        }
+    .onRequest(acp.methods.agent.session.prompt, async (context) => {
+      requestCounts.prompt += 1;
+      const { sessionId } = context.params;
+      if (!sessions.has(sessionId)) {
+        throw acp.RequestError.resourceNotFound(sessionId);
+      }
 
-        const text = promptText(context.params);
-        if (text === "cancel-with-session") {
-          const cancellation = deferred();
-          sessionCancels.set(sessionId, cancellation);
-          await cancellation.promise;
-          sessionCancels.delete(sessionId);
-          return { stopReason: "cancelled" };
-        }
-        if (text === "cancel-with-request") {
-          await abortPromise(context.signal);
-          return { stopReason: "cancelled" };
-        }
-        if (text === "announce-subagent" && supportsSubagents) {
-          const childSessionId = `${sessionId}-child`;
-          await context.client.notify(acp.methods.client.session.update, {
-            sessionId,
-            update: {
-              sessionUpdate: "subagent_update",
-              sessionId: childSessionId,
-            },
-          });
-          await context.client.notify(acp.methods.client.session.update, {
-            sessionId: childSessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "child-scoped update" },
-            },
-          });
-          return { stopReason: "end_turn" };
-        }
-
-        await context.client.notify(acp.methods.client.session.update, {
+      const text = promptText(context.params);
+      const sendText = (message: string) =>
+        context.client.notify(acp.methods.client.session.update, {
           sessionId,
           update: {
             sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: `${text}:first` },
+            content: { type: "text", text: message },
           },
         });
-        const permission = await context.client.request<{
-          outcome: { outcome: string; optionId?: string };
-        }>(acp.methods.client.session.requestPermission, {
-          sessionId,
-          toolCall: { toolCallId: `${text}-${sessionId}`, title: "Read file" },
-          options: [
-            { kind: "allow_once", name: "Allow once", optionId: "allow" },
-            { kind: "reject_once", name: "Reject once", optionId: "reject" },
-          ],
-        });
-        requestCounts.permission += 1;
-        permissionOutcomes.push(
-          permission.outcome.outcome === "selected"
-            ? (permission.outcome.optionId ?? "missing")
-            : permission.outcome.outcome,
-        );
-        const file = await context.client.request<{ content: string }>(
-          acp.methods.client.fs.readTextFile,
-          { sessionId, path: "/virtual/project.txt", line: 1, limit: 20 },
-        );
-        requestCounts.fileRead += 1;
+      if (text === "cancel-with-session") {
+        const cancellation = deferred();
+        sessionCancels.set(sessionId, cancellation);
+        await sendText(`${text}:ready`);
+        await cancellation.promise;
+        sessionCancels.delete(sessionId);
+        return { stopReason: "cancelled" };
+      }
+      if (text === "cancel-with-request") {
+        const cancelled = abortPromise(context.signal);
+        await sendText(`${text}:ready`);
+        await cancelled;
+        return { stopReason: "cancelled" };
+      }
+      if (text === "announce-subagent" && supportsSubagents) {
+        const childSessionId = `${sessionId}-child`;
         await context.client.notify(acp.methods.client.session.update, {
           sessionId,
           update: {
+            sessionUpdate: "subagent_update",
+            sessionId: childSessionId,
+          },
+        });
+        await context.client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: {
             sessionUpdate: "agent_message_chunk",
-            content: {
-              type: "text",
-              text: `${text}:second:${permission.outcome.optionId}:${file.content}`,
-            },
+            content: { type: "text", text: "child-scoped update" },
           },
         });
         return { stopReason: "end_turn" };
-      },
-    )
-    .onNotification(
-      acp.methods.agent.session.cancel,
-      (context: { readonly params: CancelParams }) => {
-        requestCounts.sessionCancel += 1;
-        sessionCancels.get(context.params.sessionId)?.resolve();
-      },
-    );
+      }
+
+      await sendText(`${text}:first`);
+      const permission = await context.client.request<{
+        outcome: { outcome: string; optionId?: string };
+      }>(acp.methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: { toolCallId: `${text}-${sessionId}`, title: "Read file" },
+        options: [
+          { kind: "allow_once", name: "Allow once", optionId: `allow-${text}` },
+          {
+            kind: "reject_once",
+            name: "Reject once",
+            optionId: `reject-${text}`,
+          },
+        ],
+      });
+      requestCounts.permission += 1;
+      const outcome =
+        permission.outcome.outcome === "selected"
+          ? (permission.outcome.optionId ?? "missing")
+          : permission.outcome.outcome;
+      const file = await context.client.request<{ content: string }>(
+        acp.methods.client.fs.readTextFile,
+        { sessionId, path: `/virtual/${text}.txt`, line: 1, limit: 20 },
+      );
+      requestCounts.fileRead += 1;
+      callbacks.set(text, {
+        sessionId,
+        permission: outcome,
+        content: file.content,
+      });
+      await sendText(`${text}:second:${outcome}:${file.content}`);
+      return { stopReason: "end_turn" };
+    })
+    .onNotification(acp.methods.agent.session.cancel, (context) => {
+      requestCounts.sessionCancel += 1;
+      sessionCancels.get(context.params.sessionId)?.resolve();
+    });
 }
 
 if (process.env.ACP_INTEROP_TRANSPORT === "stdio") {
@@ -205,13 +195,17 @@ if (process.env.ACP_INTEROP_TRANSPORT === "stdio") {
   const connection = createAgent().connect(stream);
   await connection.closed;
 } else {
-  const acpServer = new AcpServer({ createAgent });
-  const acpHandler = createNodeHttpHandler(acpServer);
+  const { server: acpServer, handleHttp } = bindAcpServer(createAgent);
   const httpServer = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     if (path === "/metrics") {
       response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ ...requestCounts, permissionOutcomes }));
+      response.end(
+        JSON.stringify({
+          ...requestCounts,
+          callbacks: Object.fromEntries(callbacks),
+        }),
+      );
       return;
     }
     if (path !== "/acp") {
@@ -231,7 +225,7 @@ if (process.env.ACP_INTEROP_TRANSPORT === "stdio") {
       requestCounts.sessionHeader += 1;
     }
     response.setHeader("Set-Cookie", "affinity=ts-peer; Path=/; SameSite=Lax");
-    acpHandler(request, response);
+    handleHttp(request, response);
   });
 
   const webSocketServer =

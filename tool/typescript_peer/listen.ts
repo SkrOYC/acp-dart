@@ -1,8 +1,6 @@
 import { EventEmitter } from "node:events";
-import type {
-  AcpServer,
-  PreparedWebSocketUpgrade,
-} from "@agentclientprotocol/sdk/experimental/server";
+import type { PreparedWebSocketUpgrade } from "@agentclientprotocol/sdk/experimental/server";
+import type { PeerServer } from "./sdk.ts";
 
 interface UpgradeData {
   readonly upgrade: PreparedWebSocketUpgrade;
@@ -10,7 +8,7 @@ interface UpgradeData {
 }
 
 export function listenForPeerWebSocket(
-  acpServer: AcpServer,
+  acpServer: Pick<PeerServer, "prepareWebSocketUpgrade">,
   observe: (headers: Headers) => void,
 ): Bun.Server<UpgradeData> {
   return Bun.serve<UpgradeData>({

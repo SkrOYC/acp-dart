@@ -309,7 +309,7 @@ class SessionMessage extends SessionUpdate {
     recipientSessionId: _optionalString(json['recipientSessionId']),
     senderMessageId: _optionalString(json['senderMessageId']),
     recipientMessageId: _optionalString(json['recipientMessageId']),
-    content: _optionalMessageContent(json['content']),
+    content: _decodeValidMessageContent(json['content']),
     meta: _optionalWireObject(json['_meta']),
     clearedFields: _clearedPatchFields(json, _patchFields),
   );
@@ -358,18 +358,19 @@ Set<String> _clearedPatchFields(
   fields.where((field) => json.containsKey(field) && json[field] == null),
 );
 
-List<ContentBlock>? _optionalMessageContent(Object? value) {
+List<ContentBlock>? _decodeValidMessageContent(Object? value) {
   if (value is! List) return null;
   final blocks = <ContentBlock>[];
+  // ACP v1 preserves the message by skipping invalid optional content blocks.
   for (final item in value.whereType<Map<String, dynamic>>()) {
     try {
       blocks.add(const ContentBlockConverter().fromJson(item));
     } on TypeError {
-      // A malformed content block does not invalidate the message.
+      continue;
     } on ArgumentError {
-      // A content block can contain invalid resource data.
+      continue;
     } on Exception {
-      // A block can use an unknown content type.
+      continue;
     }
   }
   return blocks;
