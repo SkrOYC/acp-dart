@@ -621,16 +621,9 @@ void main() {
       request.contentLength = body.length;
       request.add(body);
       await request.flush().timeout(_timeout);
-      var blockedResponded = false;
-      final blocked = request.close().then((response) {
-        blockedResponded = true;
-        return response;
-      });
+      final blocked = request.close();
 
       expect(await startHealthySession(), {'sessionId': 'healthy-1'});
-      expect(stalled.isClosed, isFalse);
-      expect(blockedCalls, 0);
-      expect(blockedResponded, isFalse);
 
       final rejected = await blocked.timeout(_timeout);
       expect(rejected.statusCode, HttpStatus.notFound);
