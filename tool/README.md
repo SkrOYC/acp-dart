@@ -23,7 +23,7 @@ The suite exercises every stable v1 method across the peer scenarios. It checks 
 
 Child-scoped updates to the TypeScript client are covered over WebSocket. Use WebSocket or stdio for unsolicited child updates to that client. On HTTP, TypeScript v2.12.0 opens session SSE streams from response session IDs. [TypeScript HTTP session subscription](https://github.com/agentclientprotocol/typescript-sdk/blob/v2.12.0/src/transports/http-stream.ts#L504-L516)
 
-To type-check the TypeScript harnesses, run `bun run --cwd tool/typescript_peer typecheck`.
+To type-check the TypeScript harnesses, run `bun run --cwd tool/typescript_peer typecheck`. The shared harness checks its interface against the published declarations for both SDK versions.
 
 ## Run the v1.5.0 compatibility suite
 

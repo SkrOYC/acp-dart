@@ -1,22 +1,12 @@
 import {
   loadPeerSdk,
-  type ClientNotificationContext,
-  type ClientRequestContext,
+  type ParamsContext,
   type ReadTextFileRequest,
   type ReadTextFileResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionNotification,
 } from "./typescript_peer/sdk.ts";
-
-interface ClientContext {
-  request<Response>(
-    method: string,
-    params: object,
-    options?: { readonly cancellationSignal?: AbortSignal },
-  ): Promise<Response>;
-  notify(method: string, params: object): Promise<void>;
-}
 
 interface StressSummary {
   transport: string;
@@ -25,6 +15,7 @@ interface StressSummary {
   updates: number;
   permissions: number;
   fileReads: number;
+  sessionIds: Partial<Record<ScenarioLabel, string>>;
   methodNotFoundCode?: number;
   resourceNotFoundCode?: number;
   sessionCancelStopReason?: string;
@@ -34,6 +25,27 @@ interface StressSummary {
   observedConnectionHeaders: number;
   observedSessionHeaders: number;
   observedCustomHeaders: number;
+}
+
+const scenarios = {
+  "allow-permission": {
+    permission: "allow-allow-permission",
+    content: "alpha fixture",
+  },
+  "reject-permission": {
+    permission: "reject-reject-permission",
+    content: "bravo fixture",
+  },
+  "cancel-permission": { permission: "cancelled", content: "charlie fixture" },
+  reconnect: { permission: "allow-reconnect", content: "delta fixture" },
+};
+type ScenarioLabel = keyof typeof scenarios;
+
+interface SessionObservation {
+  readonly label: ScenarioLabel;
+  readonly updates: string[];
+  permissions: number;
+  reads: number;
 }
 
 const requestedEndpoint = process.env.ACP_INTEROP_URL;
@@ -55,11 +67,31 @@ const summary: StressSummary = {
   updates: 0,
   permissions: 0,
   fileReads: 0,
+  sessionIds: {},
   observedConnectionHeaders: 0,
   observedSessionHeaders: 0,
   observedCustomHeaders: 0,
 };
-const updates = new Map<string, string[]>();
+const sessions = new Map<string, SessionObservation>();
+const unexpectedEvents: string[] = [];
+const cancellationReady = new Map<
+  string,
+  {
+    readonly text: string;
+    readonly signal: PromiseWithResolvers<void>;
+    delivered: boolean;
+  }
+>();
+
+function expectSession(sessionId: string): SessionObservation {
+  const session = sessions.get(sessionId);
+  if (!session) {
+    const message = `Unexpected callback for session ${sessionId}`;
+    unexpectedEvents.push(message);
+    throw new Error(message);
+  }
+  return session;
+}
 
 function requestErrorCode(error: unknown): number | undefined {
   if (
@@ -73,46 +105,72 @@ function requestErrorCode(error: unknown): number | undefined {
   return undefined;
 }
 
-function textUpdate(
-  context: ClientNotificationContext<SessionNotification>,
-): void {
+function textUpdate(context: ParamsContext<SessionNotification>): void {
   const { sessionId, update } = context.params;
   if (
     update.sessionUpdate !== "agent_message_chunk" ||
-    update.content?.type !== "text"
+    !isRecord(update.content) ||
+    update.content.type !== "text" ||
+    typeof update.content.text !== "string"
   ) {
+    unexpectedEvents.push(
+      `Unexpected update for ${sessionId}: ${JSON.stringify(update)}`,
+    );
     return;
   }
-  const values = updates.get(sessionId) ?? [];
-  values.push(update.content.text ?? "");
-  updates.set(sessionId, values);
+  const readiness = cancellationReady.get(sessionId);
+  if (readiness) {
+    if (update.content.text !== readiness.text || readiness.delivered) {
+      unexpectedEvents.push(
+        `Unexpected readiness for ${sessionId}: ${update.content.text}`,
+      );
+    }
+    readiness.delivered = true;
+    readiness.signal.resolve();
+    return;
+  }
+  const session = sessions.get(sessionId);
+  if (!session) {
+    unexpectedEvents.push(
+      `Unknown session ${sessionId} received ${update.content.text}`,
+    );
+    return;
+  }
+  session.updates.push(update.content.text);
+  if (session.updates.length > 2) {
+    unexpectedEvents.push(
+      `Extra update for ${sessionId}: ${update.content.text}`,
+    );
+  }
   summary.updates += 1;
 }
 
 function permissionResponse(
-  context: ClientRequestContext<RequestPermissionRequest>,
+  context: ParamsContext<RequestPermissionRequest>,
 ): RequestPermissionResponse {
   summary.permissions += 1;
-  const id = context.params.toolCall.toolCallId;
-  if (id.includes("cancel-permission")) {
+  const { sessionId, toolCall, options } = context.params;
+  const session = expectSession(sessionId);
+  session.permissions += 1;
+  assert.equal(toolCall.toolCallId, `${session.label}-${sessionId}`);
+  const wanted = scenarios[session.label].permission;
+  if (wanted === "cancelled") {
     return { outcome: { outcome: "cancelled" } };
   }
-  const wanted = id.includes("reject-permission") ? "reject" : "allow";
-  const option = context.params.options.find(
-    (candidate) => candidate.optionId === wanted,
-  );
+  const option = options.find((candidate) => candidate.optionId === wanted);
   if (!option) throw new Error(`Missing ${wanted} permission option`);
   return { outcome: { outcome: "selected", optionId: option.optionId } };
 }
 
 function readResponse(
-  context: ClientRequestContext<ReadTextFileRequest>,
+  context: ParamsContext<ReadTextFileRequest>,
 ): ReadTextFileResponse {
   summary.fileReads += 1;
-  if (context.params.path !== "/virtual/project.txt") {
-    throw new Error(`Unexpected read path ${context.params.path}`);
-  }
-  return { content: "typescript-client-file" };
+  const { sessionId, path } = context.params;
+  const session = expectSession(sessionId);
+  session.reads += 1;
+  assert.equal(path, `/virtual/${session.label}.txt`);
+  return { content: scenarios[session.label].content };
 }
 
 const observingFetch: typeof globalThis.fetch = Object.assign(
@@ -135,10 +193,7 @@ const observingFetch: typeof globalThis.fetch = Object.assign(
   { preconnect: fetch.preconnect },
 );
 
-function createStream(): {
-  readable: ReadableStream;
-  writable: WritableStream;
-} {
+function createStream() {
   if (transportName === "http") {
     return http.createHttpStream(endpoint, {
       fetch: observingFetch,
@@ -155,7 +210,7 @@ async function runRound(full: boolean): Promise<void> {
     .onRequest(acp.methods.client.fs.readTextFile, readResponse)
     .onNotification(acp.methods.client.session.update, textUpdate);
 
-  await app.connectWith(createStream(), async (context: ClientContext) => {
+  await app.connectWith(createStream(), async (context) => {
     const initialized = await context.request<{ protocolVersion: number }>(
       acp.methods.agent.initialize,
       {
@@ -171,121 +226,118 @@ async function runRound(full: boolean): Promise<void> {
       );
     }
 
-    if (!full) {
-      const reconnectSession = await context.request<{ sessionId: string }>(
-        acp.methods.agent.session.new,
-        { cwd: "/interop/reconnect", mcpServers: [] },
-      );
-      const reconnectPrompt = await context.request<{ stopReason: string }>(
+    const createSession = (label: string) =>
+      context.request<{ sessionId: string }>(acp.methods.agent.session.new, {
+        cwd: `/interop/${label}`,
+        mcpServers: [],
+      });
+    const prompt = (
+      sessionId: string,
+      text: string,
+      cancellationSignal?: AbortSignal,
+    ) =>
+      context.request<{ stopReason: string }>(
         acp.methods.agent.session.prompt,
         {
-          sessionId: reconnectSession.sessionId,
-          prompt: [{ type: "text", text: "reconnect" }],
+          sessionId,
+          prompt: [{ type: "text", text }],
         },
+        { cancellationSignal },
       );
-      if (reconnectPrompt.stopReason !== "end_turn") {
-        throw new Error("Reconnect prompt did not complete");
+    if (full) {
+      try {
+        await context.request("interop/missing", {});
+      } catch (error: unknown) {
+        summary.methodNotFoundCode = requestErrorCode(error);
       }
-      summary.prompts += 1;
-      summary.rounds += 1;
-      return;
+      assert.equal(summary.methodNotFoundCode, -32601);
+
+      try {
+        await prompt("missing-session", "invalid");
+      } catch (error: unknown) {
+        summary.resourceNotFoundCode = requestErrorCode(error);
+      }
+      assert.equal(summary.resourceNotFoundCode, -32002);
     }
 
-    try {
-      await context.request("interop/missing", {});
-    } catch (error: unknown) {
-      summary.methodNotFoundCode = requestErrorCode(error);
-    }
-    if (summary.methodNotFoundCode !== -32601) {
-      throw new Error(`Expected -32601, got ${summary.methodNotFoundCode}`);
-    }
-
-    try {
-      await context.request(acp.methods.agent.session.prompt, {
-        sessionId: "missing-session",
-        prompt: [{ type: "text", text: "invalid" }],
-      });
-    } catch (error: unknown) {
-      summary.resourceNotFoundCode = requestErrorCode(error);
-    }
-    if (summary.resourceNotFoundCode !== -32002) {
-      throw new Error(`Expected -32002, got ${summary.resourceNotFoundCode}`);
-    }
-
-    const labels = [
-      "allow-permission",
-      "reject-permission",
-      "cancel-permission",
-    ];
-    const sessions = await Promise.all(
-      labels.map((label) =>
-        context.request<{ sessionId: string }>(acp.methods.agent.session.new, {
-          cwd: `/interop/${label}`,
-          mcpServers: [],
-        }),
-      ),
-    );
-    const responses = await Promise.all(
-      sessions.map((session, index) =>
-        context.request<{ stopReason: string }>(
-          acp.methods.agent.session.prompt,
-          {
-            sessionId: session.sessionId,
-            prompt: [{ type: "text", text: labels[index] }],
-          },
-        ),
-      ),
-    );
-    if (responses.some((response) => response.stopReason !== "end_turn")) {
-      throw new Error("A concurrent prompt did not finish with end_turn");
-    }
-    for (const [index, session] of sessions.entries()) {
-      const values = updates.get(session.sessionId) ?? [];
-      if (
-        values.length !== 2 ||
-        values[0] !== `${labels[index]}:first` ||
-        !values[1]?.startsWith(`${labels[index]}:second:`)
-      ) {
-        throw new Error(
-          `Out-of-order updates for ${session.sessionId}: ${values.join("|")}`,
+    const labels: ScenarioLabel[] = full
+      ? ["allow-permission", "reject-permission", "cancel-permission"]
+      : ["reconnect"];
+    const opened = await Promise.all(
+      labels.map(async (label) => {
+        const { sessionId } = await createSession(label);
+        assert.ok(
+          !sessions.has(sessionId),
+          `Duplicate session ID ${sessionId}`,
         );
-      }
+        const observed: SessionObservation = {
+          label,
+          updates: [],
+          permissions: 0,
+          reads: 0,
+        };
+        sessions.set(sessionId, observed);
+        summary.sessionIds[label] = sessionId;
+        return { sessionId, label, observed };
+      }),
+    );
+    await Promise.all(
+      opened.map(async ({ sessionId, label, observed }) => {
+        assert.equal((await prompt(sessionId, label)).stopReason, "end_turn");
+        const { permission, content } = scenarios[label];
+        assert.deepEqual(
+          observed.updates,
+          [`${label}:first`, `${label}:second:${permission}:${content}`],
+          `Updates for ${label} on session ${sessionId}`,
+        );
+        assert.equal(
+          observed.permissions,
+          1,
+          `Permission callback for ${label}`,
+        );
+        assert.equal(observed.reads, 1, `File read callback for ${label}`);
+      }),
+    );
+    summary.prompts += opened.length;
+
+    async function verifyCancellation(
+      label: string,
+      cancelRequest: boolean,
+    ): Promise<string> {
+      const { sessionId } = await createSession(label);
+      const signal = Promise.withResolvers<void>();
+      cancellationReady.set(sessionId, {
+        text: `${label}:ready`,
+        signal,
+        delivered: false,
+      });
+      const controller = cancelRequest ? new AbortController() : undefined;
+      const pending = prompt(sessionId, label, controller?.signal);
+      const waiting = await Promise.race([
+        signal.promise.then(() => true),
+        pending.then(() => false),
+      ]);
+      assert.equal(
+        waiting,
+        true,
+        `${label} returned before the readiness update`,
+      );
+      if (controller) controller.abort();
+      else
+        await context.notify(acp.methods.agent.session.cancel, { sessionId });
+      return (await pending).stopReason;
     }
-    summary.prompts += responses.length;
 
-    const sessionCancel = await context.request<{ sessionId: string }>(
-      acp.methods.agent.session.new,
-      { cwd: "/interop/session-cancel", mcpServers: [] },
-    );
-    const sessionPrompt = context.request<{ stopReason: string }>(
-      acp.methods.agent.session.prompt,
-      {
-        sessionId: sessionCancel.sessionId,
-        prompt: [{ type: "text", text: "cancel-with-session" }],
-      },
-    );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await context.notify(acp.methods.agent.session.cancel, {
-      sessionId: sessionCancel.sessionId,
-    });
-    summary.sessionCancelStopReason = (await sessionPrompt).stopReason;
-
-    const requestCancel = await context.request<{ sessionId: string }>(
-      acp.methods.agent.session.new,
-      { cwd: "/interop/request-cancel", mcpServers: [] },
-    );
-    const controller = new AbortController();
-    const requestPrompt = context.request<{ stopReason: string }>(
-      acp.methods.agent.session.prompt,
-      {
-        sessionId: requestCancel.sessionId,
-        prompt: [{ type: "text", text: "cancel-with-request" }],
-      },
-      { cancellationSignal: controller.signal },
-    );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    controller.abort();
-    summary.requestCancelStopReason = (await requestPrompt).stopReason;
+    if (full) {
+      summary.sessionCancelStopReason = await verifyCancellation(
+        "cancel-with-session",
+        false,
+      );
+      summary.requestCancelStopReason = await verifyCancellation(
+        "cancel-with-request",
+        true,
+      );
+    }
     summary.rounds += 1;
   });
 }
@@ -384,6 +436,7 @@ if (transportName === "http") {
 }
 await runRound(true);
 await runRound(false);
+assert.deepEqual(unexpectedEvents, [], "Unexpected routed events");
 
 if (summary.sessionCancelStopReason !== "cancelled") {
   throw new Error(
@@ -410,3 +463,4 @@ if (
 }
 
 process.stdout.write(`${JSON.stringify(summary)}\n`);
+import assert from "node:assert/strict";

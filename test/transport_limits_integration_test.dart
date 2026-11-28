@@ -541,26 +541,21 @@ void main() {
   test(
     'an unconsumed SSE queue stalls requests and closes only its connection',
     () async {
-      final closed = Completer<void>();
-      var accepted = 0;
+      const outputLimit = 128;
+      final stalledContext = Completer<AppContext>();
+      var blockedCalls = 0;
+      var healthySessions = 0;
       final app = agent()
-          .onConnect(
-            (context) =>
-                unawaited(context.closed.then((_) => closed.complete())),
-          )
-          .onRequest('initialize', (_, _) => {'protocolVersion': 1})
-          .onRequest('_buffer_response', (_, context) async {
-            await context.notify('session/update', {
-              'sessionId': 'unread',
-              'update': {
-                'sessionUpdate': 'agent_message_chunk',
-                'content': {'type': 'text', 'text': 'x' * 128},
-              },
-            });
-            return {};
+          .onConnect((context) {
+            if (!stalledContext.isCompleted) stalledContext.complete(context);
           })
-          .onRequest('_count', (_, _) {
-            accepted++;
+          .onRequest('initialize', (_, _) => {'protocolVersion': 1})
+          .onRequest(
+            'session/new',
+            (_, _) => {'sessionId': 'healthy-${++healthySessions}'},
+          )
+          .onRequest('_blocked', (_, _) {
+            blockedCalls++;
             return {};
           });
       final server = await AcpHttpServer.bind(
@@ -568,43 +563,81 @@ void main() {
         0,
         agent: app,
         limits: const AcpHttpServerLimits(
-          maxBufferedBytes: 128,
-          maxOutputStall: Duration(milliseconds: 200),
+          maxBufferedBytes: outputLimit,
+          maxOutputStall: Duration(seconds: 1),
         ),
       );
       addTearDown(server.close);
-      final client = HttpClient();
-      addTearDown(() => client.close(force: true));
+      final stalledClient = HttpClient();
+      addTearDown(() => stalledClient.close(force: true));
       final url = Uri(
         scheme: 'http',
         host: server.address.address,
         port: server.port,
       );
       final initialized = await _post(
-        client,
+        stalledClient,
         url,
         _request(1, 'initialize', {'protocolVersion': 1}),
+      ).timeout(_timeout);
+      expect(initialized.statusCode, HttpStatus.ok);
+      final stalledId = initialized.headers.value('Acp-Connection-Id')!;
+      await initialized.drain<void>().timeout(_timeout);
+      final stalled = await stalledContext.future.timeout(_timeout);
+
+      final healthy = client().connect(createHttpStream(url.toString()));
+      addTearDown(healthy.close);
+      expect(
+        await healthy
+            .request<Map<String, dynamic>>(
+              'initialize',
+              params: {'protocolVersion': 1},
+            )
+            .timeout(_timeout),
+        {'protocolVersion': 1},
       );
-      final connection = initialized.headers.value('Acp-Connection-Id')!;
-      await initialized.drain<void>();
-      final sent = await _post(
-        client,
-        url,
-        _request(2, '_buffer_response', {}),
-        connectionId: connection,
-      );
-      expect(sent.statusCode, HttpStatus.accepted);
-      await sent.drain<void>();
-      await closed.future.timeout(_timeout);
-      final rejected = await _post(
-        client,
-        url,
-        _request(3, '_count', {}),
-        connectionId: connection,
-      );
+      Future<Map<String, dynamic>> startHealthySession() => healthy
+          .request<Map<String, dynamic>>(
+            'session/new',
+            params: {'cwd': Directory.current.path, 'mcpServers': []},
+          )
+          .timeout(_timeout);
+
+      // Awaiting the notification leaves the oversized event in the unread queue.
+      await stalled
+          .notify('session/update', {
+            'sessionId': 'unread',
+            'update': {
+              'sessionUpdate': 'agent_message_chunk',
+              'content': {'type': 'text', 'text': 'x' * outputLimit},
+            },
+          })
+          .timeout(_timeout);
+
+      final request = await stalledClient.postUrl(url);
+      final body = utf8.encode(jsonEncode(_request(2, '_blocked', {})));
+      request.headers.contentType = ContentType.json;
+      request.headers.set('Acp-Connection-Id', stalledId);
+      request.contentLength = body.length;
+      request.add(body);
+      await request.flush().timeout(_timeout);
+      var blockedResponded = false;
+      final blocked = request.close().then((response) {
+        blockedResponded = true;
+        return response;
+      });
+
+      expect(await startHealthySession(), {'sessionId': 'healthy-1'});
+      expect(stalled.isClosed, isFalse);
+      expect(blockedCalls, 0);
+      expect(blockedResponded, isFalse);
+
+      final rejected = await blocked.timeout(_timeout);
       expect(rejected.statusCode, HttpStatus.notFound);
-      await rejected.drain<void>();
-      expect(accepted, 0);
+      await rejected.drain<void>().timeout(_timeout);
+      await stalled.closed.timeout(_timeout);
+      expect(blockedCalls, 0);
+      expect(await startHealthySession(), {'sessionId': 'healthy-2'});
     },
   );
 

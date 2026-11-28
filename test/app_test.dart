@@ -294,33 +294,45 @@ void main() {
     'client app treats only close and delete of absent sessions as success',
     () async {
       final pair = _streamPair();
-      Never neverFindSession(Object? _, AppContext context) =>
-          throw RequestError.sessionNotFound('absent');
-      final server = AgentApp()
-          .onRequest('session/close', neverFindSession)
-          .onRequest('session/delete', neverFindSession)
-          .onRequest('session/load', neverFindSession)
-          .connect(pair.$1);
+      final requests = StreamIterator(pair.$3.stream);
       final client = ClientApp().connect(pair.$2);
-      final params = {'sessionId': 'absent'};
-      expect(
-        await client.request<Object?>('session/close', params: params),
-        {},
-      );
-      expect(
-        await client.request<Object?>('session/delete', params: params),
-        {},
-      );
-      await expectLater(
-        client.request<Object?>('session/load', params: params),
-        throwsA(
-          isA<RequestError>().having((error) => error.data, 'data', params),
-        ),
-      );
-      server.close();
-      client.close();
-      await pair.$3.close();
-      await pair.$4.close();
+      addTearDown(() async {
+        client.close();
+        await requests.cancel();
+        await pair.$3.close();
+        await pair.$4.close();
+      });
+      const params = {'sessionId': 'absent'};
+      for (final (method, code, message, succeeds) in const [
+        ('session/close', -32002, 'Resource not found', true),
+        ('session/delete', -32002, 'Resource not found', true),
+        ('session/close', -32000, 'Authentication required', false),
+        ('session/delete', -32603, 'Internal error', false),
+        ('session/load', -32002, 'Resource not found', false),
+      ]) {
+        final checked = expectLater(
+          client.request<Object?>(method, params: params),
+          succeeds
+              ? completion(<String, dynamic>{})
+              : throwsA(
+                  isA<RequestError>()
+                      .having((error) => error.code, 'code', code)
+                      .having((error) => error.message, 'message', message)
+                      .having((error) => error.data, 'data', params),
+                ),
+          reason: '$method with JSON-RPC error $code',
+        );
+        expect(await requests.moveNext(), isTrue);
+        final request = requests.current;
+        expect(request['method'], method);
+        expect(request['params'], params);
+        pair.$4.add({
+          'jsonrpc': '2.0',
+          'id': request['id'],
+          'error': {'code': code, 'message': message, 'data': params},
+        });
+        await checked;
+      }
     },
   );
 

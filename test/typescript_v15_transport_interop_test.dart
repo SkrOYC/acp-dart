@@ -7,6 +7,21 @@ import 'package:test/test.dart';
 
 import 'typescript_peer_configuration.dart';
 
+const _callbackScenarios = {
+  'allow-permission': (
+    permission: 'allow-allow-permission',
+    content: 'alpha fixture',
+  ),
+  'reject-permission': (
+    permission: 'reject-reject-permission',
+    content: 'bravo fixture',
+  ),
+  'cancel-permission': (permission: 'cancelled', content: 'charlie fixture'),
+  'reconnect': (permission: 'allow-reconnect', content: 'delta fixture'),
+};
+
+String _filePath(String label) => '/virtual/$label.txt';
+
 class _ToolProcess {
   _ToolProcess(this.process, this.lines, this.stderr);
 
@@ -32,8 +47,7 @@ class _DartStressState {
   int prompts = 0;
   int sessionCancels = 0;
   int requestCancels = 0;
-  final List<String> permissionOutcomes = [];
-  final List<String> fileContents = [];
+  final callbacks = <String, Map<String, String>>{};
 }
 
 class _DartStressAgent extends Agent implements ProtocolCancellationHandler {
@@ -69,6 +83,15 @@ class _DartStressAgent extends Agent implements ProtocolCancellationHandler {
     return NewSessionResponse(sessionId: sessionId);
   }
 
+  Future<void> _sendText(String sessionId, String text) => client.sessionUpdate(
+    SessionNotification(
+      sessionId: sessionId,
+      update: AgentMessageChunkSessionUpdate(
+        content: TextContentBlock(text: text),
+      ),
+    ),
+  );
+
   @override
   Future<PromptResponse> prompt(PromptRequest params) async {
     state.prompts += 1;
@@ -82,6 +105,7 @@ class _DartStressAgent extends Agent implements ProtocolCancellationHandler {
     if (text == 'cancel-with-session') {
       final cancellation = Completer<void>();
       sessionCancellation[params.sessionId] = cancellation;
+      await _sendText(params.sessionId, '$text:ready');
       await cancellation.future;
       sessionCancellation.remove(params.sessionId);
       return PromptResponse(stopReason: StopReason.cancelled);
@@ -89,19 +113,13 @@ class _DartStressAgent extends Agent implements ProtocolCancellationHandler {
     if (text == 'cancel-with-request') {
       final cancellation = Completer<void>();
       requestCancellation = cancellation;
+      await _sendText(params.sessionId, '$text:ready');
       await cancellation.future;
       requestCancellation = null;
       return PromptResponse(stopReason: StopReason.cancelled);
     }
 
-    await client.sessionUpdate(
-      SessionNotification(
-        sessionId: params.sessionId,
-        update: AgentMessageChunkSessionUpdate(
-          content: TextContentBlock(text: '$text:first'),
-        ),
-      ),
-    );
+    await _sendText(params.sessionId, '$text:first');
     final permission = await client.requestPermission(
       RequestPermissionRequest(
         sessionId: params.sessionId,
@@ -111,12 +129,12 @@ class _DartStressAgent extends Agent implements ProtocolCancellationHandler {
         ),
         options: [
           PermissionOption(
-            optionId: 'allow',
+            optionId: 'allow-$text',
             name: 'Allow once',
             kind: PermissionOptionKind.allowOnce,
           ),
           PermissionOption(
-            optionId: 'reject',
+            optionId: 'reject-$text',
             name: 'Reject once',
             kind: PermissionOptionKind.rejectOnce,
           ),
@@ -128,26 +146,20 @@ class _DartStressAgent extends Agent implements ProtocolCancellationHandler {
       CancelledOutcome() => 'cancelled',
       _ => 'unknown',
     };
-    state.permissionOutcomes.add(outcome);
     final file = await client.readTextFile(
       ReadTextFileRequest(
         sessionId: params.sessionId,
-        path: '/virtual/project.txt',
+        path: _filePath(text),
         line: 1,
         limit: 20,
       ),
     );
-    state.fileContents.add(file.content);
-    await client.sessionUpdate(
-      SessionNotification(
-        sessionId: params.sessionId,
-        update: AgentMessageChunkSessionUpdate(
-          content: TextContentBlock(
-            text: '$text:second:$outcome:${file.content}',
-          ),
-        ),
-      ),
-    );
+    state.callbacks[text] = {
+      'sessionId': params.sessionId,
+      'permission': outcome,
+      'content': file.content,
+    };
+    await _sendText(params.sessionId, '$text:second:$outcome:${file.content}');
     return PromptResponse(stopReason: StopReason.endTurn);
   }
 
@@ -233,43 +245,138 @@ Future<Map<String, dynamic>> _httpJson(String url) async {
   }
 }
 
-Future<void> _runDartClientRound(AcpStream stream, {required bool full}) async {
+Future<Map<String, String>> _runDartClientRound(
+  AcpStream stream, {
+  required bool full,
+}) async {
+  final sessionsById = <String, String>{};
+  final permissions = <String, int>{};
+  final reads = <String, int>{};
   final updates = <String, List<String>>{};
-  var permissions = 0;
-  var reads = 0;
+  final unexpectedEvents = <String>[];
+  final cancellationReady = <String, (String, Completer<void>)>{};
   final app = client()
       .onRequest('session/request_permission', (params, _) {
-        permissions += 1;
         final request = _map(params);
-        final toolCall = _map(request['toolCall']);
-        final id = toolCall['toolCallId'] as String;
-        if (id.contains('cancel-permission')) {
-          return {
-            'outcome': {'outcome': 'cancelled'},
-          };
+        final sessionId = request['sessionId'] as String;
+        final label = sessionsById[sessionId];
+        final scenario = _callbackScenarios[label];
+        if (scenario == null) {
+          final message = 'Permission requested for unknown session $sessionId';
+          unexpectedEvents.add(message);
+          fail(message);
         }
-        final wanted = id.contains('reject-permission') ? 'reject' : 'allow';
+        expect(_map(request['toolCall'])['toolCallId'], '$label-$sessionId');
+        if (scenario.permission != 'cancelled') {
+          final options = request['options'] as List;
+          expect(
+            options.map((option) => _map(option)['optionId']),
+            contains(scenario.permission),
+          );
+        }
+        permissions.update(sessionId, (count) => count + 1, ifAbsent: () => 1);
         return {
-          'outcome': {'outcome': 'selected', 'optionId': wanted},
+          'outcome': scenario.permission == 'cancelled'
+              ? {'outcome': 'cancelled'}
+              : {'outcome': 'selected', 'optionId': scenario.permission},
         };
       })
       .onRequest('fs/read_text_file', (params, _) {
-        reads += 1;
-        expect(_map(params)['path'], '/virtual/project.txt');
-        return {'content': 'dart-client-file'};
+        final request = _map(params);
+        final sessionId = request['sessionId'] as String;
+        final label = sessionsById[sessionId];
+        final scenario = _callbackScenarios[label];
+        if (label == null || scenario == null) {
+          final message = 'File read requested for unknown session $sessionId';
+          unexpectedEvents.add(message);
+          fail(message);
+        }
+        expect(request['path'], _filePath(label));
+        reads.update(sessionId, (count) => count + 1, ifAbsent: () => 1);
+        return {'content': scenario.content};
       })
       .onNotification('session/update', (params, _) {
-        final notification = _map(params);
-        final update = _map(notification['update']);
-        if (update['sessionUpdate'] == 'agent_message_chunk') {
-          final content = _map(update['content']);
-          (updates[notification['sessionId'] as String] ??= []).add(
-            content['text'] as String,
-          );
+        if (params case {
+          'sessionId': final String sessionId,
+          'update': {
+            'sessionUpdate': 'agent_message_chunk',
+            'content': {'type': 'text', 'text': final String text},
+          },
+        }) {
+          if (cancellationReady[sessionId] case (final expected, final ready)) {
+            if (text != expected || ready.isCompleted) {
+              unexpectedEvents.add(
+                'Unexpected readiness for $sessionId: $text',
+              );
+            }
+            if (!ready.isCompleted) ready.complete();
+            return;
+          }
+          if (!sessionsById.containsKey(sessionId)) {
+            unexpectedEvents.add('Unknown session $sessionId received $text');
+            return;
+          }
+          final received = updates[sessionId] ??= [];
+          received.add(text);
+          if (received.length > 2) {
+            unexpectedEvents.add('Extra update for $sessionId: $text');
+          }
+          return;
         }
+        unexpectedEvents.add('Unexpected session update: $params');
       });
   final context = app.connect(stream);
   await context.ready;
+  final sessionsByLabel = <String, String>{};
+
+  Future<String> createSession(String label) async => _sessionId(
+    await context.request(
+      'session/new',
+      params: {'cwd': '/interop/$label', 'mcpServers': []},
+    ),
+  );
+
+  Future<dynamic> prompt(
+    String sessionId,
+    String label, {
+    Future<void>? cancellation,
+  }) => context.request(
+    'session/prompt',
+    params: {
+      'sessionId': sessionId,
+      'prompt': [
+        {'type': 'text', 'text': label},
+      ],
+    },
+    cancellation: cancellation,
+  );
+
+  Future<void> verifyCancellation(
+    String label, {
+    required bool cancelRequest,
+  }) async {
+    final sessionId = await createSession(label);
+    final ready = Completer<void>();
+    cancellationReady[sessionId] = ('$label:ready', ready);
+    final signal = cancelRequest ? Completer<void>() : null;
+    final pending = prompt(sessionId, label, cancellation: signal?.future);
+    final waiting = await Future.any([
+      ready.future.then((_) => true),
+      pending.then((_) => false),
+    ]);
+    expect(
+      waiting,
+      isTrue,
+      reason: '$label returned before the readiness update',
+    );
+    if (signal == null) {
+      await context.notify('session/cancel', {'sessionId': sessionId});
+    } else {
+      signal.complete();
+    }
+    expect(_map(await pending)['stopReason'], 'cancelled');
+  }
+
   try {
     final initialized = _map(
       await context.request(
@@ -283,130 +390,50 @@ Future<void> _runDartClientRound(AcpStream stream, {required bool full}) async {
       ),
     );
     expect(initialized['protocolVersion'], acpProtocolVersion);
-
-    if (!full) {
-      final sessionId = _sessionId(
-        await context.request(
-          'session/new',
-          params: {'cwd': '/interop/reconnect', 'mcpServers': []},
-        ),
+    if (full) {
+      await _expectRequestError(
+        context.request('interop/missing', params: {}),
+        -32601,
       );
-      final result = _map(
-        await context.request(
-          'session/prompt',
-          params: {
-            'sessionId': sessionId,
-            'prompt': [
-              {'type': 'text', 'text': 'reconnect'},
-            ],
-          },
-        ),
-      );
-      expect(result['stopReason'], 'end_turn');
-      expect(permissions, 1);
-      expect(reads, 1);
-      return;
+      await _expectRequestError(prompt('missing-session', 'invalid'), -32002);
     }
 
-    await _expectRequestError(
-      context.request('interop/missing', params: {}),
-      -32601,
-    );
-    await _expectRequestError(
-      context.request(
-        'session/prompt',
-        params: {
-          'sessionId': 'missing-session',
-          'prompt': [
-            {'type': 'text', 'text': 'invalid'},
-          ],
-        },
-      ),
-      -32002,
-    );
-
-    const labels = [
-      'allow-permission',
-      'reject-permission',
-      'cancel-permission',
-    ];
-    final sessionIds = await Future.wait(
-      labels.map(
-        (label) async => _sessionId(
-          await context.request(
-            'session/new',
-            params: {'cwd': '/interop/$label', 'mcpServers': []},
-          ),
-        ),
-      ),
-    );
-    final prompts = await Future.wait(
-      List.generate(labels.length, (index) async {
-        return _map(
-          await context.request(
-            'session/prompt',
-            params: {
-              'sessionId': sessionIds[index],
-              'prompt': [
-                {'type': 'text', 'text': labels[index]},
-              ],
-            },
-          ),
-        );
+    final labels = full
+        ? ['allow-permission', 'reject-permission', 'cancel-permission']
+        : ['reconnect'];
+    await Future.wait(
+      labels.map((label) async {
+        final sessionId = await createSession(label);
+        expect(sessionsById, isNot(contains(sessionId)));
+        sessionsById[sessionId] = label;
+        sessionsByLabel[label] = sessionId;
       }),
     );
-    expect(
-      prompts.map((result) => result['stopReason']),
-      everyElement('end_turn'),
+    await Future.wait(
+      sessionsByLabel.entries.map((entry) async {
+        final label = entry.key;
+        final sessionId = entry.value;
+        final (permission: permission, content: content) =
+            _callbackScenarios[label]!;
+        expect(_map(await prompt(sessionId, label))['stopReason'], 'end_turn');
+        expect(updates[sessionId], [
+          '$label:first',
+          '$label:second:$permission:$content',
+        ], reason: 'Updates for $label on session $sessionId');
+        expect(
+          permissions[sessionId],
+          1,
+          reason: 'Permission callback for $label',
+        );
+        expect(reads[sessionId], 1, reason: 'File read callback for $label');
+      }),
     );
-    for (var index = 0; index < labels.length; index += 1) {
-      final values = updates[sessionIds[index]];
-      expect(values, hasLength(2));
-      expect(values!.first, '${labels[index]}:first');
-      expect(values.last, startsWith('${labels[index]}:second:'));
+
+    if (full) {
+      await verifyCancellation('cancel-with-session', cancelRequest: false);
+      await verifyCancellation('cancel-with-request', cancelRequest: true);
     }
-    expect(permissions, labels.length);
-    expect(reads, labels.length);
-
-    final sessionCancelId = _sessionId(
-      await context.request(
-        'session/new',
-        params: {'cwd': '/interop/session-cancel', 'mcpServers': []},
-      ),
-    );
-    final sessionPrompt = context.request(
-      'session/prompt',
-      params: {
-        'sessionId': sessionCancelId,
-        'prompt': [
-          {'type': 'text', 'text': 'cancel-with-session'},
-        ],
-      },
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await context.notify('session/cancel', {'sessionId': sessionCancelId});
-    expect(_map(await sessionPrompt)['stopReason'], 'cancelled');
-
-    final requestCancelId = _sessionId(
-      await context.request(
-        'session/new',
-        params: {'cwd': '/interop/request-cancel', 'mcpServers': []},
-      ),
-    );
-    final cancellation = Completer<void>();
-    final requestPrompt = context.request(
-      'session/prompt',
-      params: {
-        'sessionId': requestCancelId,
-        'prompt': [
-          {'type': 'text', 'text': 'cancel-with-request'},
-        ],
-      },
-      cancellation: cancellation.future,
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    cancellation.complete();
-    expect(_map(await requestPrompt)['stopReason'], 'cancelled');
+    expect(unexpectedEvents, isEmpty);
   } finally {
     context.close();
     await stream.writable.close();
@@ -415,6 +442,7 @@ Future<void> _runDartClientRound(AcpStream stream, {required bool full}) async {
     context.request('initialize', params: {}),
     throwsStateError,
   );
+  return sessionsByLabel;
 }
 
 void main() {
@@ -549,8 +577,10 @@ void _registerTransportTests(TypeScriptPeer peer) {
                 ready['websocketUrl'] as String,
                 options: const WebSocketStreamOptions(headers: headers),
               );
-        await _runDartClientRound(createStream(), full: true);
-        await _runDartClientRound(createStream(), full: false);
+        final sessionIds = {
+          ...await _runDartClientRound(createStream(), full: true),
+          ...await _runDartClientRound(createStream(), full: false),
+        };
 
         final metrics = await _httpJson(
           endpoint.replaceFirst('/acp', '/metrics'),
@@ -561,10 +591,7 @@ void _registerTransportTests(TypeScriptPeer peer) {
         expect(metrics['fileRead'], 4);
         expect(metrics['sessionCancel'], 1);
         expect(metrics['requestCancel'], 1);
-        expect(
-          metrics['permissionOutcomes'],
-          containsAll(['allow', 'reject', 'cancelled']),
-        );
+        expect(metrics['callbacks'], _expectedCallbacks(sessionIds));
         expect(metrics['authenticated'], greaterThan(0));
         if (transport == 'http') {
           expect(metrics['connectionHeader'], greaterThan(0));
@@ -635,13 +662,23 @@ void _registerTransportTests(TypeScriptPeer peer) {
         expect(state.sessionCancels, 1);
         expect(state.requestCancels, 1);
         expect(
-          state.permissionOutcomes,
-          containsAll(['allow', 'reject', 'cancelled']),
+          state.callbacks,
+          _expectedCallbacks(_map(summary['sessionIds'])),
         );
-        expect(state.fileContents, everyElement('typescript-client-file'));
       },
       skip: peer.skipReason,
       timeout: const Timeout(Duration(seconds: 60)),
     );
   }
 }
+
+Map<String, Map<String, dynamic>> _expectedCallbacks(
+  Map<String, dynamic> sessionIds,
+) => {
+  for (final scenario in _callbackScenarios.entries)
+    scenario.key: {
+      'sessionId': sessionIds[scenario.key],
+      'permission': scenario.value.permission,
+      'content': scenario.value.content,
+    },
+};

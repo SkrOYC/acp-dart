@@ -46,36 +46,83 @@ void main() {
     expect(ClientCapabilities.fromJson({'subagents': false}).subagents, isNull);
   });
 
-  test('new, load, and resume preserve client system prompt content', () {
-    const systemPrompt = {
-      'mode': 'future-mode',
-      'content': [
-        {
-          'type': 'text',
-          'text': 'Stay on the assigned task',
-          'annotations': null,
-        },
-      ],
-      '_meta': {'fixture': 'system-prompt'},
-    };
-    final newRequest = NewSessionRequest.fromJson({
-      'cwd': '/workspace',
-      'mcpServers': [],
-      'systemPrompt': systemPrompt,
-    });
-    final loadRequest = LoadSessionRequest.fromJson({
-      'sessionId': 'existing',
-      ...newRequest.toJson(),
-    });
-    final resumeRequest = ResumeSessionRequest.fromJson(loadRequest.toJson());
+  const systemPromptWire = {
+    'mode': 'future-mode',
+    'content': [
+      {
+        'type': 'text',
+        'text': 'Stay on the assigned task',
+        'annotations': null,
+      },
+    ],
+    '_meta': {'fixture': 'system-prompt'},
+  };
+  for (final (method, fixture, decode, encode) in [
+    (
+      'session/new',
+      {'cwd': '/workspace', 'mcpServers': [], 'systemPrompt': systemPromptWire},
+      (Map<String, dynamic> json) =>
+          NewSessionRequest.fromJson(json).systemPrompt,
+      (SystemPrompt prompt) => NewSessionRequest(
+        cwd: '/workspace',
+        mcpServers: [],
+        systemPrompt: prompt,
+      ).toJson(),
+    ),
+    (
+      'session/load',
+      {
+        'cwd': '/workspace',
+        'mcpServers': [],
+        'sessionId': 'stored',
+        'systemPrompt': systemPromptWire,
+      },
+      (Map<String, dynamic> json) =>
+          LoadSessionRequest.fromJson(json).systemPrompt,
+      (SystemPrompt prompt) => LoadSessionRequest(
+        cwd: '/workspace',
+        mcpServers: [],
+        sessionId: 'stored',
+        systemPrompt: prompt,
+      ).toJson(),
+    ),
+    (
+      'session/resume',
+      {
+        'cwd': '/workspace',
+        'sessionId': 'stored',
+        'systemPrompt': systemPromptWire,
+      },
+      (Map<String, dynamic> json) =>
+          ResumeSessionRequest.fromJson(json).systemPrompt,
+      (SystemPrompt prompt) => ResumeSessionRequest(
+        cwd: '/workspace',
+        sessionId: 'stored',
+        systemPrompt: prompt,
+      ).toJson(),
+    ),
+  ]) {
+    test('$method decodes and encodes client system prompt wire data', () {
+      final decoded = decode(fixture);
+      expect(decoded?.mode, 'future-mode');
+      expect(decoded?.meta, {'fixture': 'system-prompt'});
+      expect(
+        decoded?.content.single,
+        isA<TextContentBlock>().having(
+          (block) => block.text,
+          'text',
+          'Stay on the assigned task',
+        ),
+      );
 
-    expect(newRequest.systemPrompt?.content.single, isA<TextContentBlock>());
-    expect(loadRequest.systemPrompt?.mode, 'future-mode');
-    expect(resumeRequest.systemPrompt?.meta, systemPrompt['_meta']);
-    expect(newRequest.toJson()['systemPrompt'], systemPrompt);
-    expect(loadRequest.toJson()['systemPrompt'], systemPrompt);
-    expect(resumeRequest.toJson()['systemPrompt'], systemPrompt);
-  });
+      final prompt = SystemPrompt(
+        mode: 'future-mode',
+        content: [TextContentBlock(text: 'Stay on the assigned task')],
+        meta: {'fixture': 'system-prompt'},
+      );
+      expect(_wire(encode(prompt)), fixture);
+    });
+  }
 
   test('child association updates distinguish clears from omitted fields', () {
     final update = {

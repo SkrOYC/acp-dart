@@ -399,7 +399,7 @@ class _HttpAcpStream {
     const timeout = Duration(seconds: 5);
     HttpClient? cleanupClient;
     try {
-      // Clean up the remote connection after aborting the active HTTP client.
+      // Aborting active I/O closes the original client, so DELETE needs its own.
       cleanupClient = HttpClient();
       final request = await cleanupClient.deleteUrl(_uri).timeout(timeout);
       _setHeaders(request, null);

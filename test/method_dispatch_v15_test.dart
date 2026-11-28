@@ -191,31 +191,60 @@ void main() {
     await peer.close();
   });
 
-  test('closing or deleting an absent session succeeds over NDJSON', () async {
-    final peer = _Peer();
-    final client = ClientSideConnection((_) => _Client(), peer.stream);
-    final params = {'sessionId': 'absent'};
-    final responses = [
-      client.closeSession(CloseSessionRequest.fromJson(params)),
-      client.deleteSession(DeleteSessionRequest.fromJson(params)),
-    ];
-    for (final method in ['session/close', 'session/delete']) {
-      final request = await peer.next();
-      expect(request['method'], method);
-      peer.send({
-        'jsonrpc': '2.0',
-        'id': request['id'],
-        'error': RequestError.sessionNotFound(
-          'absent',
-        ).toErrorResponse().toJson(),
-      });
-    }
-    expect(await Future.wait(responses), [
-      isA<CloseSessionResponse>(),
-      isA<DeleteSessionResponse>(),
-    ]);
-    await peer.close();
-  });
+  test(
+    'typed close and delete accept an absent session and propagate other wire errors',
+    () async {
+      final peer = _Peer();
+      addTearDown(peer.close);
+      final client = ClientSideConnection((_) => _Client(), peer.stream);
+      const params = {'sessionId': 'absent'};
+      for (final (method, invoke, success, errorCode, errorMessage) in [
+        (
+          'session/close',
+          () => client.closeSession(CloseSessionRequest(sessionId: 'absent')),
+          isA<CloseSessionResponse>(),
+          -32000,
+          'Authentication required',
+        ),
+        (
+          'session/delete',
+          () => client.deleteSession(DeleteSessionRequest(sessionId: 'absent')),
+          isA<DeleteSessionResponse>(),
+          -32603,
+          'Internal error',
+        ),
+      ]) {
+        for (final (code, message, response) in [
+          (-32002, 'Resource not found', completion(success)),
+          (
+            errorCode,
+            errorMessage,
+            throwsA(
+              isA<RequestError>()
+                  .having((error) => error.code, 'code', errorCode)
+                  .having((error) => error.message, 'message', errorMessage)
+                  .having((error) => error.data, 'data', params),
+            ),
+          ),
+        ]) {
+          final checked = expectLater(
+            invoke(),
+            response,
+            reason: '$method with JSON-RPC error $code',
+          );
+          final request = await peer.next();
+          expect(request['method'], method);
+          expect(request['params'], params);
+          peer.send({
+            'jsonrpc': '2.0',
+            'id': request['id'],
+            'error': {'code': code, 'message': message, 'data': params},
+          });
+          await checked;
+        }
+      }
+    },
+  );
 
   test('v1.5 defaults retain legacy list and resume handlers', () async {
     final peer = _Peer();
