@@ -196,7 +196,13 @@ void main() {
     final batch = await client.postUrl(Uri.parse(base));
     batch.headers.contentType = ContentType.json;
     batch.write('[{}]');
-    expect((await batch.close()).statusCode, 501);
+    final batchResponse = await batch.close();
+    expect(batchResponse.statusCode, 400);
+    final batchError = jsonDecode(
+      await utf8.decoder.bind(batchResponse).join(),
+    );
+    expect(batchError['id'], isNull);
+    expect(batchError['error']['code'], -32600);
   });
 
   test(

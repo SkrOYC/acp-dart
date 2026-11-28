@@ -100,7 +100,7 @@ class ExampleAgent extends Agent {
     final session = _sessions[params.sessionId];
 
     if (session == null) {
-      throw RequestError.resourceNotFound(params.sessionId);
+      throw RequestError.sessionNotFound(params.sessionId);
     }
 
     // Cancel any existing pending prompt

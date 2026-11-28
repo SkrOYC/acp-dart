@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'cookie_store.dart';
 import 'stream.dart';
+import 'stream_limits.dart';
 
 /// Options for [createWebSocketStream].
 class WebSocketStreamOptions {
@@ -12,11 +13,15 @@ class WebSocketStreamOptions {
   final String cookies;
   final AcpCookieStore? cookieStore;
 
+  /// Maximum size in bytes of a received WebSocket message after reassembly.
+  final int maxMessageBytes;
+
   const WebSocketStreamOptions({
     this.protocols,
     this.headers,
     this.cookies = 'include',
     this.cookieStore,
+    this.maxMessageBytes = acpDefaultMaxMessageBytes,
   }) : assert(cookies == 'include' || cookies == 'omit');
 }
 
@@ -27,6 +32,7 @@ AcpStream createWebSocketStream(
   String serverUrl, {
   WebSocketStreamOptions options = const WebSocketStreamOptions(),
 }) {
+  validateMessageLimit(options.maxMessageBytes);
   return _WebSocketAcpStream(serverUrl, options).stream;
 }
 
@@ -151,12 +157,29 @@ class _WebSocketAcpStream {
   }
 
   void _receive(dynamic frame) {
-    if (frame is! String) return;
+    if (_closed || frame is! String) return;
+    if (acpUtf8ByteLength(frame) > options.maxMessageBytes) {
+      unawaited(
+        _fail(
+          AcpMessageTooLargeException(options.maxMessageBytes),
+          StackTrace.current,
+          closeCode: WebSocketStatus.messageTooBig,
+        ),
+      );
+      return;
+    }
     dynamic value;
     try {
       value = jsonDecode(frame);
     } on FormatException {
       _sendProtocolError(-32700, 'Parse error');
+      return;
+    }
+    if (value is List) {
+      _sendProtocolError(
+        -32600,
+        'Invalid request: JSON-RPC batches are not supported',
+      );
       return;
     }
     if (value is! Map<String, dynamic>) {
@@ -191,10 +214,16 @@ class _WebSocketAcpStream {
         });
   }
 
-  Future<void> _fail(Object error, StackTrace stack) async {
+  Future<void> _fail(
+    Object error,
+    StackTrace stack, {
+    int closeCode = WebSocketStatus.internalServerError,
+  }) async {
     if (_closed) return;
     _closed = true;
     _clearOwnedCookies();
+    final socket = _socket;
+    if (socket != null) unawaited(socket.close(closeCode));
     if (!_readable.isClosed) {
       _readable.addError(error, stack);
       await _readable.close();

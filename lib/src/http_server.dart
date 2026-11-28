@@ -1,24 +1,74 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'acp.dart';
+import 'app.dart';
 import 'stream.dart';
+import 'stream_limits.dart';
 
 const _connectionHeader = 'Acp-Connection-Id';
 const _sessionHeader = 'Acp-Session-Id';
 
 typedef AcpAgentFactory = Agent Function(AgentSideConnection connection);
 
-/// ACP v1.5 Streamable HTTP server over a Dart [HttpServer].
+/// Limits for an [AcpHttpServer].
+class AcpHttpServerLimits {
+  /// Maximum incoming HTTP POST body size in bytes.
+  final int maxRequestBodyBytes;
+
+  /// Maximum incoming WebSocket message size in bytes after reassembly.
+  final int maxMessageBytes;
+
+  /// Maximum queued bytes per connection before writes wait for capacity.
+  final int maxBufferedBytes;
+
+  /// Maximum session SSE queues with buffered output and no active reader.
+  final int maxBufferedSessionStreams;
+
+  /// Maximum UTF-16 length of a session or request ID.
+  final int maxIdLength;
+
+  /// Maximum wait for output capacity before closing a stalled connection.
+  final Duration maxOutputStall;
+
+  const AcpHttpServerLimits({
+    this.maxRequestBodyBytes = 16 * 1024 * 1024,
+    this.maxMessageBytes = acpDefaultMaxMessageBytes,
+    this.maxBufferedBytes = 64 * 1024 * 1024,
+    this.maxBufferedSessionStreams = 1024,
+    this.maxIdLength = 1024,
+    this.maxOutputStall = const Duration(seconds: 60),
+  });
+
+  void _validate() {
+    if (maxRequestBodyBytes < 0) {
+      throw ArgumentError.value(maxRequestBodyBytes, 'maxRequestBodyBytes');
+    }
+    validateMessageLimit(maxMessageBytes);
+    validateMessageLimit(maxBufferedBytes, 'maxBufferedBytes');
+    validateMessageLimit(
+      maxBufferedSessionStreams,
+      'maxBufferedSessionStreams',
+    );
+    validateMessageLimit(maxIdLength, 'maxIdLength');
+    if (maxOutputStall <= Duration.zero) {
+      throw ArgumentError.value(maxOutputStall, 'maxOutputStall');
+    }
+  }
+}
+
+/// Streamable HTTP and WebSocket server over a Dart [HttpServer].
 class AcpHttpServer {
-  AcpHttpServer._(this._server, this._agentFactory) {
+  AcpHttpServer._(this._server, this._connectAgent, this._limits) {
     _server.listen(_handle);
   }
 
   final HttpServer _server;
-  final AcpAgentFactory _agentFactory;
+  final void Function(AcpStream) _connectAgent;
+  final AcpHttpServerLimits _limits;
   final Map<String, _HttpConnection> _connections = {};
   final math.Random _connectionIds = math.Random.secure();
 
@@ -28,10 +78,30 @@ class AcpHttpServer {
   static Future<AcpHttpServer> bind(
     Object address,
     int port, {
-    required AcpAgentFactory agentFactory,
+    AgentApp? agent,
+    AgentApp Function()? createAgent,
+    AcpAgentFactory? agentFactory,
+    AcpHttpServerLimits limits = const AcpHttpServerLimits(),
   }) async {
+    if ([
+          agent,
+          createAgent,
+          agentFactory,
+        ].where((value) => value != null).length !=
+        1) {
+      throw ArgumentError(
+        'Specify exactly one agent, createAgent, or agentFactory',
+      );
+    }
+    limits._validate();
     final server = await HttpServer.bind(address, port);
-    return AcpHttpServer._(server, agentFactory);
+    return AcpHttpServer._(server, (stream) {
+      if (agentFactory != null) {
+        AgentSideConnection(agentFactory, stream);
+      } else {
+        (agent ?? createAgent!()).connect(stream);
+      }
+    }, limits);
   }
 
   Future<void> close() async {
@@ -69,17 +139,33 @@ class AcpHttpServer {
     }
     dynamic message;
     try {
-      message = jsonDecode(await utf8.decoder.bind(request).join());
+      if (request.contentLength > _limits.maxRequestBodyBytes) {
+        throw AcpMessageTooLargeException(_limits.maxRequestBodyBytes);
+      }
+      message = jsonDecode(
+        await readBoundedAcpText(request, _limits.maxRequestBodyBytes),
+      );
+    } on AcpMessageTooLargeException {
+      request.response.persistentConnection = false;
+      await _text(request.response, 413, 'Request body is too large');
+      return;
     } on FormatException {
       await _text(request.response, 400, 'Invalid JSON');
       return;
     }
     if (message is List) {
-      await _text(
-        request.response,
-        501,
-        'Batch JSON-RPC requests are not implemented',
+      final response = request.response;
+      response.statusCode = 400;
+      response.headers.contentType = ContentType.json;
+      response.write(
+        jsonEncode(
+          _protocolError(
+            -32600,
+            'Invalid request: JSON-RPC batches are not supported',
+          ),
+        ),
       );
+      await response.close();
       return;
     }
     if (message is! Map<String, dynamic>) {
@@ -112,6 +198,10 @@ class AcpHttpServer {
     final params = message['params'];
     final sessionId = request.headers.value(_sessionHeader);
     final paramsSession = params is Map ? params['sessionId'] : null;
+    if (!_validIdLength(sessionId) || !_validIdLength(message['id'])) {
+      await _text(request.response, 400, 'Session or request ID is too long');
+      return;
+    }
     if ((method is String && _requiresSession(method) ||
             paramsSession is String) &&
         sessionId == null) {
@@ -136,7 +226,13 @@ class AcpHttpServer {
       }
       connection.clientRequestRoutes.remove(message['id']);
     }
-    if (message['id'] != null && message['method'] is String) {
+    if (_isRequestId(message['id']) && method is String) {
+      try {
+        await connection.waitForOutputCapacity();
+      } on StateError {
+        await _text(request.response, 404, 'Unknown Acp-Connection-Id');
+        return;
+      }
       connection.responseRoutes[message['id']] =
           sessionId == null || message['method'] == 'session/load'
           ? null
@@ -152,7 +248,9 @@ class AcpHttpServer {
     Map<String, dynamic> message,
   ) async {
     final id = message['id'];
-    if (id == null || message['params'] is! Map<String, dynamic>) {
+    if (!_isRequestId(id) ||
+        !_validIdLength(id) ||
+        message['params'] is! Map<String, dynamic>) {
       await _text(
         request.response,
         400,
@@ -162,10 +260,9 @@ class AcpHttpServer {
     }
     _HttpConnection? connection;
     try {
-      connection = _HttpConnection(_newConnectionId());
-      _connections[connection.id] = connection;
-      connection.start(_agentFactory);
+      connection = _newConnection();
       connection.expectInitial(id);
+      connection.start(_connectAgent);
       connection.inbound.add(message);
       final response = await Future.any([
         connection.initialResponse.future,
@@ -181,7 +278,6 @@ class AcpHttpServer {
     } catch (error) {
       final activeConnection = connection;
       if (activeConnection != null) {
-        _connections.remove(activeConnection.id);
         await activeConnection.close();
       }
       if (error is _ClientDisconnected) return;
@@ -200,6 +296,20 @@ class AcpHttpServer {
       );
       await request.response.close();
     }
+  }
+
+  bool _validIdLength(Object? value) =>
+      value is! String || value.length <= _limits.maxIdLength;
+
+  _HttpConnection _newConnection() {
+    final id = _newConnectionId();
+    final connection = _HttpConnection(
+      id,
+      _limits,
+      () => _connections.remove(id),
+    );
+    _connections[id] = connection;
+    return connection;
   }
 
   Future<void> _get(HttpRequest request) async {
@@ -225,6 +335,10 @@ class AcpHttpServer {
       return;
     }
     final sessionId = request.headers.value(_sessionHeader);
+    if (!_validIdLength(sessionId)) {
+      await _text(request.response, 400, 'Session ID is too long');
+      return;
+    }
     final queue = sessionId == null
         ? connection.connectionQueue
         : connection.sessionQueue(sessionId);
@@ -244,52 +358,53 @@ class AcpHttpServer {
     response.headers.set(HttpHeaders.connectionHeader, 'keep-alive');
     response.contentLength = -1;
     Socket? socket;
-    final clientClosed = Completer<void>();
     StreamSubscription<List<int>>? clientSubscription;
     void Function()? cancelPendingTake;
+    var clientClosed = false;
     void clientDisconnected() {
+      clientClosed = true;
       cancelPendingTake?.call();
-      if (!clientClosed.isCompleted) clientClosed.complete();
     }
 
-    final keepAlive = Timer.periodic(const Duration(seconds: 15), (_) {
-      final activeSocket = socket;
-      if (activeSocket != null && !clientClosed.isCompleted) {
-        unawaited(_writeChunk(activeSocket, ':\n\n'));
-      }
-    });
     try {
       socket = await response.detachSocket();
+      if (!connection.attachSseSocket(socket)) return;
       clientSubscription = socket.listen(
         (_) {},
         onDone: clientDisconnected,
         onError: (Object _) => clientDisconnected(),
         cancelOnError: true,
       );
-      await _writeChunk(socket, ':\n\n');
-      while (true) {
+      await _writeChunk(socket, ':\n\n').timeout(_limits.maxOutputStall);
+      while (!clientClosed) {
         final take = queue.take();
         cancelPendingTake = take.cancel;
-        final message = await Future.any([
-          take.future,
-          clientClosed.future.then<Map<String, dynamic>?>((_) => null),
-        ]);
+        final message = await take.future.timeout(
+          const Duration(seconds: 15),
+          onTimeout: () => _BufferedMessage.keepAlive,
+        );
         take.cancel();
         cancelPendingTake = null;
         if (message == null) break;
-        await _writeChunk(socket, 'data: ${jsonEncode(message)}\n\n');
+        try {
+          await _writeChunk(
+            socket,
+            message.event,
+          ).timeout(_limits.maxOutputStall);
+        } finally {
+          connection.releaseOutput(message);
+        }
       }
+    } on TimeoutException {
+      await connection.close();
     } on IOException {
       // Client disconnected.
     } finally {
-      keepAlive.cancel();
-      queue.release();
+      connection.releaseQueue(sessionId, queue);
       if (socket != null) {
-        if (!clientClosed.isCompleted) {
-          await _writeChunk(socket, '', finalChunk: true);
-        }
+        connection.detachSseSocket(socket);
         await clientSubscription?.cancel();
-        await socket.close();
+        socket.destroy();
       }
     }
   }
@@ -299,12 +414,10 @@ class AcpHttpServer {
       await _text(request.response, 400, 'Invalid WebSocket upgrade');
       return;
     }
-    final connection = _HttpConnection(_newConnectionId());
-    _connections[connection.id] = connection;
+    final connection = _newConnection();
     try {
-      connection.start(_agentFactory);
+      connection.start(_connectAgent);
     } catch (_) {
-      _connections.remove(connection.id);
       await connection.close();
       await _text(request.response, 500, 'WebSocket agent creation failed');
       return;
@@ -312,12 +425,8 @@ class AcpHttpServer {
     request.response.headers.set(_connectionHeader, connection.id);
     try {
       final socket = await WebSocketTransformer.upgrade(request);
-      connection.attachWebSocket(
-        socket,
-        () => _connections.remove(connection.id),
-      );
+      connection.attachWebSocket(socket);
     } catch (_) {
-      _connections.remove(connection.id);
       await connection.close();
     }
   }
@@ -355,22 +464,12 @@ class AcpHttpServer {
   }
 }
 
-Future<void> _writeChunk(
-  Socket socket,
-  String value, {
-  bool finalChunk = false,
-}) async {
-  if (finalChunk) {
-    socket.add(utf8.encode('0\r\n\r\n'));
-  } else {
-    final bytes = utf8.encode(value);
-    socket.add(utf8.encode('${bytes.length.toRadixString(16)}\r\n'));
-    socket.add(bytes);
-    socket.add(utf8.encode('\r\n'));
-  }
-  try {
-    await socket.flush();
-  } catch (_) {}
+Future<void> _writeChunk(Socket socket, String value) async {
+  final bytes = utf8.encode(value);
+  socket.add(utf8.encode('${bytes.length.toRadixString(16)}\r\n'));
+  socket.add(bytes);
+  socket.add(utf8.encode('\r\n'));
+  await socket.flush();
 }
 
 class _ClientDisconnected implements Exception {
@@ -399,252 +498,387 @@ bool _requiresSession(String method) => const {
   'document/didFocus',
 }.contains(method);
 
+bool _isRequestId(Object? id) => id is String || (id is num && id.isFinite);
+
+Map<String, dynamic> _protocolError(int code, String message) => {
+  'jsonrpc': '2.0',
+  'id': null,
+  'error': {'code': code, 'message': message},
+};
+
 class _HttpConnection {
-  _HttpConnection(this.id) {
-    outgoing.stream.listen(_handleOutgoing);
+  _HttpConnection(this.id, this._limits, this._unregister) {
+    unawaited(
+      initialResponse.future.then<void>((_) {}, onError: (Object _) {}),
+    );
+    _outgoing.stream.listen(
+      (message) => unawaited(_send(message).catchError((Object _) => close())),
+      onDone: () => unawaited(close()),
+    );
   }
 
   final String id;
+  final AcpHttpServerLimits _limits;
+  final void Function() _unregister;
   final inbound = StreamController<Map<String, dynamic>>();
-  final outgoing = StreamController<Map<String, dynamic>>();
+  final _outgoing = StreamController<Map<String, dynamic>>();
   final connectionQueue = _MessageQueue();
-  final Map<String, _MessageQueue> _sessionQueues = {};
-  final Map<dynamic, String?> responseRoutes = {};
-  final Map<dynamic, String?> clientRequestRoutes = {};
+  final _sessionQueues = <String, _MessageQueue>{};
+  final _sseSockets = <Socket>{};
+  final responseRoutes = <Object?, String?>{};
+  final clientRequestRoutes = <Object?, String?>{};
   final initialResponse = Completer<Map<String, dynamic>>();
-  dynamic _initialId;
+  Object? _initialId;
   WebSocket? _webSocket;
   Future<void> _webSocketChain = Future.value();
+  Future<void> _webSocketWrites = Future.value();
+  int _waitingWebSocketBytes = 0;
+  int _bufferedBytes = 0;
+  Completer<void>? _outputChanged;
   bool _webSocketInitialized = false;
   bool _closed = false;
   bool _started = false;
-  void Function()? _onWebSocketClosed;
+  Future<void>? _closing;
 
-  void expectInitial(dynamic id) => _initialId = id;
+  void expectInitial(Object? id) => _initialId = id;
 
-  void start(AcpAgentFactory factory) {
-    final stream = AcpStream(readable: inbound.stream, writable: outgoing.sink);
-    AgentSideConnection(factory, stream);
+  void start(void Function(AcpStream) connect) {
+    connect(
+      AcpStream(
+        readable: inbound.stream,
+        writable: _outgoing.sink,
+        send: _send,
+      ),
+    );
     _started = true;
   }
 
   _MessageQueue sessionQueue(String id) =>
       _sessionQueues.putIfAbsent(id, _MessageQueue.new);
 
-  void _handleOutgoing(Map<String, dynamic> message) {
-    message = _jsonMap(message);
-    if (message['id'] != null && message['id'] == _initialId) {
-      _initialId = null;
-      if (!initialResponse.isCompleted) initialResponse.complete(message);
-      return;
+  void releaseQueue(String? sessionId, _MessageQueue queue) {
+    queue.release();
+    if (sessionId != null && !queue.hasMessages) {
+      _sessionQueues.remove(sessionId);
+    } else if (!_closed && !_canBufferSessions()) {
+      unawaited(close());
     }
-    final webSocket = _webSocket;
-    if (webSocket != null) {
-      if (_webSocketInitialized && webSocket.readyState == WebSocket.open) {
-        webSocket.add(jsonEncode(message));
-      }
-      return;
-    }
-    if (!message.containsKey('method') && message.containsKey('id')) {
-      final routeExists = responseRoutes.containsKey(message['id']);
-      final route = responseRoutes.remove(message['id']);
-      if (routeExists && route is String && route.isNotEmpty) {
-        sessionQueue(route).add(message);
-      } else {
-        connectionQueue.add(message);
-      }
-      return;
-    }
-    final params = message['params'];
-    final session = params is Map ? params['sessionId'] : null;
-    if (message['method'] is String && message['id'] != null) {
-      clientRequestRoutes[message['id']] = session is String ? session : null;
-    }
-    (session is String ? sessionQueue(session) : connectionQueue).add(message);
   }
 
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
-    final webSocket = _webSocket;
-    if (webSocket != null && webSocket.readyState == WebSocket.open) {
-      await webSocket.close(WebSocketStatus.goingAway, 'Server shutting down');
+  bool _canBufferSessions() =>
+      _sessionQueues.values
+          .where((queue) => !queue.isAcquired && queue.hasMessages)
+          .length <=
+      _limits.maxBufferedSessionStreams;
+
+  bool attachSseSocket(Socket socket) {
+    if (_closed) return false;
+    _sseSockets.add(socket);
+    return true;
+  }
+
+  void detachSseSocket(Socket socket) => _sseSockets.remove(socket);
+
+  Future<void> waitForOutputCapacity([int nextBytes = 1]) async {
+    while (!_closed &&
+        _bufferedBytes > 0 &&
+        nextBytes > _limits.maxBufferedBytes - _bufferedBytes) {
+      try {
+        await (_outputChanged ??= Completer<void>()).future.timeout(
+          _limits.maxOutputStall,
+        );
+      } on TimeoutException {
+        unawaited(close());
+        throw StateError('ACP connection output stalled');
+      }
     }
+    if (_closed) throw StateError('ACP connection is closed');
+  }
+
+  void releaseOutput(_BufferedMessage message) {
+    _bufferedBytes -= message.bytes;
+    _signalOutputChange();
+  }
+
+  void _signalOutputChange() {
+    final changed = _outputChanged;
+    _outputChanged = null;
+    changed?.complete();
+  }
+
+  Future<void> _send(Map<String, dynamic> output) async {
+    if (_closed) throw StateError('ACP connection is closed');
+    final text = jsonEncode(output);
+    final message = jsonDecode(text) as Map<String, dynamic>;
+    final requestId = message['id'];
+    final isResponse =
+        !message.containsKey('method') && message.containsKey('id');
+    if (isResponse && requestId != null && requestId == _initialId) {
+      _initialId = null;
+      initialResponse.complete(message);
+      return;
+    }
+
+    final params = message['params'];
+    final result = message['result'];
+    final session = params is Map ? params['sessionId'] : null;
+    final resultSession = result is Map ? result['sessionId'] : null;
+    if (!_validId(requestId) ||
+        !_validId(session) ||
+        !_validId(resultSession)) {
+      unawaited(close(WebSocketStatus.policyViolation, 'ACP ID is too long'));
+      throw StateError('ACP session or request ID is too long');
+    }
+    if (_webSocket != null) {
+      if (_webSocketInitialized) await _sendWebSocketText(text);
+      return;
+    }
+
+    final route = isResponse ? responseRoutes.remove(requestId) : session;
+    if (!isResponse && _isRequestId(requestId)) {
+      clientRequestRoutes[requestId] = session is String ? session : null;
+    }
+    final messageBytes = acpUtf8ByteLength(text);
+    await waitForOutputCapacity(messageBytes);
+    final queue = route is String && route.isNotEmpty
+        ? sessionQueue(route)
+        : connectionQueue;
+    _bufferedBytes += messageBytes;
+    queue.add(_BufferedMessage('data: $text\n\n', messageBytes));
+    if (!_canBufferSessions()) {
+      unawaited(close());
+      throw StateError('ACP connection has too many buffered session streams');
+    }
+  }
+
+  bool _validId(Object? value) =>
+      value is! String || value.length <= _limits.maxIdLength;
+
+  Future<void> close([
+    int code = WebSocketStatus.goingAway,
+    String reason = 'Server shutting down',
+  ]) => _closing ??= _close(code, reason);
+
+  Future<void> _close(int code, String reason) async {
+    _closed = true;
+    _unregister();
+    _signalOutputChange();
+    if (!initialResponse.isCompleted) {
+      initialResponse.completeError(StateError('ACP connection closed'));
+    }
+    connectionQueue.close();
+    for (final queue in _sessionQueues.values) {
+      queue.close();
+    }
+    _sessionQueues.clear();
+    responseRoutes.clear();
+    clientRequestRoutes.clear();
+    for (final socket in _sseSockets) {
+      socket.destroy();
+    }
+    _sseSockets.clear();
+
     final inboundClose = inbound.close();
     if (_started) {
       await inboundClose;
     } else {
       unawaited(inboundClose);
     }
-    await outgoing.close();
-    connectionQueue.close();
-    for (final queue in _sessionQueues.values) {
-      queue.close();
+    await _outgoing.close();
+    final socket = _webSocket;
+    if (socket != null && socket.readyState == WebSocket.open) {
+      try {
+        await socket.close(code, reason).timeout(_limits.maxOutputStall);
+      } on Object {
+        // The socket may already be disconnected or unable to flush.
+      }
     }
   }
 
-  void attachWebSocket(WebSocket socket, void Function() onClosed) {
+  void attachWebSocket(WebSocket socket) {
     _webSocket = socket;
-    _onWebSocketClosed = onClosed;
+    if (_closed) {
+      unawaited(socket.close(WebSocketStatus.goingAway));
+      return;
+    }
     socket.listen(
       (data) {
+        if (_closed || data is! String) return;
+        final messageBytes = acpUtf8ByteLength(data);
+        if (messageBytes > _limits.maxMessageBytes) {
+          unawaited(
+            close(WebSocketStatus.messageTooBig, 'ACP message is too large'),
+          );
+          return;
+        }
+        final waitingBytes = messageBytes + 1024;
+        if (_waitingWebSocketBytes > 0 &&
+            waitingBytes > _limits.maxBufferedBytes - _waitingWebSocketBytes) {
+          unawaited(
+            close(WebSocketStatus.policyViolation, 'ACP input queue is full'),
+          );
+          return;
+        }
+        _waitingWebSocketBytes += waitingBytes;
         _webSocketChain = _webSocketChain
-            .then((_) => _handleWebSocketData(data))
-            .catchError((Object _) async {
-              await _webSocket?.close(
-                WebSocketStatus.internalServerError,
-                'Message handling failed',
+            .then((_) {
+              _waitingWebSocketBytes -= waitingBytes;
+              return _handleWebSocketData(data);
+            })
+            .catchError((Object _) {
+              unawaited(
+                close(
+                  WebSocketStatus.internalServerError,
+                  'Message handling failed',
+                ),
               );
             });
       },
-      onDone: () {
-        _onWebSocketClosed?.call();
-        unawaited(close());
-      },
-      onError: (_) {
-        _onWebSocketClosed?.call();
-        unawaited(close());
-      },
+      onDone: () => unawaited(close()),
+      onError: (Object _) => unawaited(close()),
       cancelOnError: true,
     );
   }
 
-  Future<void> _handleWebSocketData(dynamic data) async {
-    final text = switch (data) {
-      String value => value,
-      List<int> bytes => utf8.decode(bytes, allowMalformed: true),
-      _ => null,
-    };
-    if (text == null) return;
+  Future<void> _sendWebSocketText(String text) {
+    final write = _webSocketWrites.then((_) async {
+      final socket = _webSocket;
+      if (_closed || socket == null || socket.readyState != WebSocket.open) {
+        return;
+      }
+      await socket
+          .addStream(Stream.value(text))
+          .timeout(_limits.maxOutputStall);
+    });
+    _webSocketWrites = write.catchError((Object _) {
+      unawaited(
+        close(WebSocketStatus.internalServerError, 'ACP output stalled'),
+      );
+    });
+    return write;
+  }
+
+  Future<void> _handleWebSocketData(String text) async {
+    if (_closed) return;
     dynamic decoded;
     try {
       decoded = jsonDecode(text);
     } on FormatException {
-      if (_webSocketInitialized) {
-        _webSocket?.add(
-          jsonEncode({
-            'jsonrpc': '2.0',
-            'id': null,
-            'error': {'code': -32700, 'message': 'Parse error'},
-          }),
-        );
-      } else {
-        await _webSocket?.close(
-          WebSocketStatus.protocolError,
-          'First message must be initialize',
-        );
-      }
+      await _sendWebSocketText(
+        jsonEncode(_protocolError(-32700, 'Parse error')),
+      );
+      return;
+    }
+    if (decoded is! Map<String, dynamic>) {
+      final message = decoded is List
+          ? 'Invalid request: JSON-RPC batches are not supported'
+          : 'Invalid request';
+      await _sendWebSocketText(jsonEncode(_protocolError(-32600, message)));
+      return;
+    }
+    final id = decoded['id'];
+    final params = decoded['params'];
+    if (!_validId(id) ||
+        !_validId(params is Map ? params['sessionId'] : null)) {
+      await close(WebSocketStatus.policyViolation, 'ACP ID is too long');
       return;
     }
     if (!_webSocketInitialized) {
-      final batched = decoded is List;
-      final init = batched && decoded.length == 1 ? decoded.single : decoded;
-      if (init is! Map<String, dynamic> ||
-          init['method'] != 'initialize' ||
-          init['id'] == null) {
-        await _webSocket?.close(
+      if (!decoded.containsKey('method') && decoded.containsKey('id')) return;
+      if (decoded['method'] != 'initialize' || !_isRequestId(id)) {
+        await close(
           WebSocketStatus.protocolError,
           'First message must be initialize',
         );
         return;
       }
-      expectInitial(init['id']);
-      inbound.add(init);
-      final response = await initialResponse.future;
+      expectInitial(id);
+      inbound.add(decoded);
+      final response = await initialResponse.future.timeout(
+        const Duration(seconds: 30),
+      );
       _webSocketInitialized = true;
-      _webSocket?.add(jsonEncode(batched ? [response] : response));
+      await _sendWebSocketText(jsonEncode(response));
       if (response.containsKey('error')) {
-        await _webSocket?.close(
-          WebSocketStatus.internalServerError,
-          'Initialize failed',
-        );
+        await close(WebSocketStatus.internalServerError, 'Initialize failed');
       }
       return;
     }
-    if (decoded is Map<String, dynamic>) {
-      if (decoded['method'] == 'initialize' && decoded['id'] != null) {
-        _webSocket?.add(
-          jsonEncode({
-            'jsonrpc': '2.0',
-            'id': decoded['id'],
-            'error': {
-              'code': -32600,
-              'message': 'Initialize not allowed on existing connection',
-            },
-          }),
-        );
-        return;
-      }
-      inbound.add(decoded);
-    } else {
-      unawaited(
-        _webSocket?.close(
-          WebSocketStatus.protocolError,
-          'JSON-RPC batches are not supported',
-        ),
+    if (decoded['method'] == 'initialize' && _isRequestId(id)) {
+      await _sendWebSocketText(
+        jsonEncode({
+          ..._protocolError(
+            -32600,
+            'Initialize not allowed on existing connection',
+          ),
+          'id': id,
+        }),
       );
+      return;
     }
+    inbound.add(decoded);
   }
 }
 
-Map<String, dynamic> _jsonMap(Map<String, dynamic> value) =>
-    jsonDecode(
-          jsonEncode(
-            value,
-            toEncodable: (object) {
-              try {
-                return (object as dynamic).toJson();
-              } on NoSuchMethodError {
-                throw UnsupportedError('ACP output value has no toJson method');
-              }
-            },
-          ),
-        )
-        as Map<String, dynamic>;
+class _BufferedMessage {
+  static const keepAlive = _BufferedMessage(':\n\n', 0);
+
+  final String event;
+  final int bytes;
+
+  const _BufferedMessage(this.event, this.bytes);
+}
 
 class _MessageQueue {
-  final List<Map<String, dynamic>> _messages = [];
-  final List<Completer<Map<String, dynamic>?>> _waiters = [];
+  final _messages = ListQueue<_BufferedMessage>();
+  Completer<_BufferedMessage?>? _waiter;
   bool _closed = false;
-  bool _acquired = false;
+  bool isAcquired = false;
+
+  bool get hasMessages => _messages.isNotEmpty;
 
   bool acquire() {
-    if (_acquired) return false;
-    _acquired = true;
+    if (isAcquired) return false;
+    isAcquired = true;
     return true;
   }
 
-  void release() => _acquired = false;
+  void release() => isAcquired = false;
 
-  void add(Map<String, dynamic> message) {
-    if (_waiters.isNotEmpty) {
-      _waiters.removeAt(0).complete(message);
+  void add(_BufferedMessage message) {
+    final waiter = _waiter;
+    if (waiter != null) {
+      _waiter = null;
+      waiter.complete(message);
     } else if (!_closed) {
-      _messages.add(message);
+      _messages.addLast(message);
     }
   }
 
   _MessageQueueTake take() {
     if (_messages.isNotEmpty) {
-      return _MessageQueueTake(Future.value(_messages.removeAt(0)), () {});
+      return _MessageQueueTake(Future.value(_messages.removeFirst()), () {});
     }
     if (_closed) return _MessageQueueTake(Future.value(null), () {});
-    final waiter = Completer<Map<String, dynamic>?>();
-    _waiters.add(waiter);
-    return _MessageQueueTake(waiter.future, () => _waiters.remove(waiter));
+    final waiter = _waiter = Completer<_BufferedMessage?>();
+    return _MessageQueueTake(waiter.future, () {
+      if (identical(_waiter, waiter)) {
+        _waiter = null;
+        waiter.complete(null);
+      }
+    });
   }
 
   void close() {
     _closed = true;
-    for (final waiter in _waiters) {
-      waiter.complete(null);
-    }
-    _waiters.clear();
+    _messages.clear();
+    _waiter?.complete(null);
+    _waiter = null;
   }
 }
 
 class _MessageQueueTake {
-  final Future<Map<String, dynamic>?> future;
+  final Future<_BufferedMessage?> future;
   final void Function() cancel;
   const _MessageQueueTake(this.future, this.cancel);
 }

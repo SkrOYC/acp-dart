@@ -146,6 +146,12 @@ void main() {
     ) async {
       final activeSession = await context
           .buildSession('/workspace')
+          .withSystemPrompt(
+            SystemPrompt(
+              mode: 'append',
+              content: [TextContentBlock(text: 'Use short answers.')],
+            ),
+          )
           .withAdditionalDirectories(['/workspace/shared'])
           .withMcpServer(
             StdioMcpServer(args: [], command: 'mcp', env: [], name: 'local'),
@@ -173,6 +179,15 @@ void main() {
     expect(newSessionParams?['mcpServers'], [
       {'command': 'mcp', 'args': [], 'env': [], 'name': 'local'},
     ]);
+    expect(newSessionParams?['systemPrompt'], {
+      'mode': 'append',
+      'content': [
+        allOf(
+          containsPair('type', 'text'),
+          containsPair('text', 'Use short answers.'),
+        ),
+      ],
+    });
     expect(session.$3.kind, 'session_update');
     expect(session.$3, isA<ActiveSessionUpdate>());
     expect(
@@ -232,6 +247,78 @@ void main() {
 
       clientConnection.close();
       agentConnection.close();
+      await pair.$3.close();
+      await pair.$4.close();
+    },
+  );
+
+  test('abandoning a cancelled request preserves the connection', () async {
+    final pair = _streamPair();
+    final cancelled = Completer<void>();
+    final releaseResponse = Completer<void>();
+    final server = AgentApp()
+        .onRequest('test/wait', (_, context) async {
+          await context.cancelled;
+          cancelled.complete();
+          await releaseResponse.future;
+          return 1;
+        })
+        .onRequest('test/echo', (params, _) => params)
+        .connect(pair.$1);
+    final client = ClientApp().connect(pair.$2);
+    final cancellation = Completer<void>()..complete();
+    final response = client.request<String>(
+      'test/wait',
+      cancellation: cancellation.future,
+      stopWaitingOnCancel: true,
+    );
+    await expectLater(
+      response,
+      throwsA(
+        isA<RequestError>().having((error) => error.code, 'code', -32800),
+      ),
+    );
+    await cancelled.future;
+    releaseResponse.complete();
+    expect(
+      await client.request<String>('test/echo', params: 'still connected'),
+      'still connected',
+    );
+    server.close();
+    client.close();
+    await pair.$3.close();
+    await pair.$4.close();
+  });
+
+  test(
+    'client app treats only close and delete of absent sessions as success',
+    () async {
+      final pair = _streamPair();
+      Never neverFindSession(Object? _, AppContext context) =>
+          throw RequestError.sessionNotFound('absent');
+      final server = AgentApp()
+          .onRequest('session/close', neverFindSession)
+          .onRequest('session/delete', neverFindSession)
+          .onRequest('session/load', neverFindSession)
+          .connect(pair.$1);
+      final client = ClientApp().connect(pair.$2);
+      final params = {'sessionId': 'absent'};
+      expect(
+        await client.request<Object?>('session/close', params: params),
+        {},
+      );
+      expect(
+        await client.request<Object?>('session/delete', params: params),
+        {},
+      );
+      await expectLater(
+        client.request<Object?>('session/load', params: params),
+        throwsA(
+          isA<RequestError>().having((error) => error.data, 'data', params),
+        ),
+      );
+      server.close();
+      client.close();
       await pair.$3.close();
       await pair.$4.close();
     },

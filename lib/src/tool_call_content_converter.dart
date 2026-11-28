@@ -15,6 +15,8 @@ class ToolCallContentConverter
         return DiffToolCallContent.fromJson(json);
       case 'terminal':
         return TerminalToolCallContent.fromJson(json);
+      case 'session':
+        return SessionToolCallContent.fromJson(json);
       default:
         throw Exception('Unknown ToolCallContent type: $type');
     }
@@ -29,6 +31,9 @@ class ToolCallContentConverter
       return object.toJson();
     }
     if (object is TerminalToolCallContent) {
+      return object.toJson();
+    }
+    if (object is SessionToolCallContent) {
       return object.toJson();
     }
     throw Exception('Unknown ToolCallContent type: ${object.runtimeType}');

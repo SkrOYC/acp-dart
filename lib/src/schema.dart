@@ -8,6 +8,7 @@ import 'tool_call_content_converter.dart';
 import 'mcp_server_converter.dart';
 import 'request_permission_converter.dart';
 part 'schema.g.dart';
+part 'schema_subagents.dart';
 
 typedef ProtocolVersion = int;
 typedef SessionId = String;
@@ -196,6 +197,8 @@ class ClientCapabilities {
   @JsonKey(includeIfNull: false)
   final ClientSessionCapabilities? session;
   @JsonKey(includeIfNull: false)
+  final SubagentCapabilities? subagents;
+  @JsonKey(includeIfNull: false)
   final PlanCapabilities? plan;
   @JsonKey(includeIfNull: false)
   final NoticeCapabilities? notices;
@@ -213,6 +216,7 @@ class ClientCapabilities {
     this.fs,
     this.terminal = false,
     this.session,
+    this.subagents,
     this.plan,
     this.notices,
     this.auth,
@@ -421,27 +425,50 @@ class AuthenticateRequest {
   Map<String, dynamic> toJson() => _$AuthenticateRequestToJson(this);
 }
 
-@JsonSerializable()
+@JsonSerializable(explicitToJson: true)
 class NewSessionRequest {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
   final String cwd;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<String>? additionalDirectories;
   @McpServerConverter()
+  @JsonKey(readValue: _requiredDefaultNullList)
   final List<McpServerBase> mcpServers;
+  @JsonKey(includeIfNull: false)
+  final SystemPrompt? systemPrompt;
 
   NewSessionRequest({
     this.meta,
     required this.cwd,
     this.additionalDirectories,
     required this.mcpServers,
+    this.systemPrompt,
   });
 
   factory NewSessionRequest.fromJson(Map<String, dynamic> json) =>
       _$NewSessionRequestFromJson(json);
 
   Map<String, dynamic> toJson() => _$NewSessionRequestToJson(this);
+}
+
+/// Client-provided instructions for a new, loaded, or resumed session.
+@JsonSerializable()
+class SystemPrompt {
+  @JsonKey(name: '_meta', includeIfNull: false)
+  final Map<String, dynamic>? meta;
+
+  /// The mode is `append` or `override`. Unknown values can be forwarded.
+  final String mode;
+  @ContentBlockConverter()
+  final List<ContentBlock> content;
+
+  SystemPrompt({this.meta, required this.mode, required this.content});
+
+  factory SystemPrompt.fromJson(Map<String, dynamic> json) =>
+      _$SystemPromptFromJson(_normalizeOptionalObjects(json, const []));
+
+  Map<String, dynamic> toJson() => _$SystemPromptToJson(this);
 }
 
 @JsonSerializable()
@@ -452,6 +479,7 @@ class HttpMcpServer extends McpServerBase {
   final String type;
   final String name;
   final String url;
+  @JsonKey(readValue: _requiredDefaultNullList)
   final List<HttpHeader> headers;
 
   HttpMcpServer({
@@ -477,6 +505,7 @@ class SseMcpServer extends McpServerBase {
   final String type;
   final String name;
   final String url;
+  @JsonKey(readValue: _requiredDefaultNullList)
   final List<HttpHeader> headers;
 
   SseMcpServer({
@@ -513,8 +542,10 @@ class HttpHeader {
 class StdioMcpServer extends McpServerBase {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+  @JsonKey(readValue: _requiredDefaultNullList)
   final List<String> args;
   final String command;
+  @JsonKey(readValue: _requiredDefaultNullList)
   final List<EnvVariable> env;
   final String name;
 
@@ -548,16 +579,19 @@ class EnvVariable {
   Map<String, dynamic> toJson() => _$EnvVariableToJson(this);
 }
 
-@JsonSerializable()
+@JsonSerializable(explicitToJson: true)
 class LoadSessionRequest {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
   final String cwd;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<String>? additionalDirectories;
   @McpServerConverter()
+  @JsonKey(readValue: _requiredDefaultNullList)
   final List<McpServerBase> mcpServers;
   final String sessionId;
+  @JsonKey(includeIfNull: false)
+  final SystemPrompt? systemPrompt;
 
   LoadSessionRequest({
     this.meta,
@@ -565,6 +599,7 @@ class LoadSessionRequest {
     this.additionalDirectories,
     required this.mcpServers,
     required this.sessionId,
+    this.systemPrompt,
   });
 
   factory LoadSessionRequest.fromJson(Map<String, dynamic> json) =>
@@ -791,20 +826,35 @@ class CreateElicitationRequest {
   };
 }
 
-@JsonSerializable()
+@JsonSerializable(explicitToJson: true)
 class ResumeSessionRequest extends SessionCloneRequestBase {
+  @JsonKey(includeIfNull: false)
+  final SystemPrompt? systemPrompt;
+
   ResumeSessionRequest({
     super.meta,
     required super.cwd,
     super.additionalDirectories,
     super.mcpServers,
     required super.sessionId,
+    this.systemPrompt,
   });
 
   factory ResumeSessionRequest.fromJson(Map<String, dynamic> json) =>
-      _$ResumeSessionRequestFromJson(json);
+      _$ResumeSessionRequestFromJson({
+        ...json,
+        'additionalDirectories': _defaultNullList(
+          json,
+          'additionalDirectories',
+        ),
+        'mcpServers': _defaultNullList(json, 'mcpServers'),
+      });
 
-  Map<String, dynamic> toJson() => _$ResumeSessionRequestToJson(this);
+  Map<String, dynamic> toJson() {
+    final json = _$ResumeSessionRequestToJson(this);
+    if (mcpServers == null) json.remove('mcpServers');
+    return json;
+  }
 }
 
 @JsonSerializable()
@@ -855,7 +905,10 @@ class SetSessionConfigOptionRequest {
   }
 
   factory SetSessionConfigOptionRequest.fromJson(Map<String, dynamic> json) =>
-      _$SetSessionConfigOptionRequestFromJson(json);
+      _$SetSessionConfigOptionRequestFromJson({
+        ...json,
+        if (json['type'] != 'boolean' && json['value'] is String) 'type': null,
+      });
 
   Map<String, dynamic> toJson() => _$SetSessionConfigOptionRequestToJson(this);
 }
@@ -1278,12 +1331,14 @@ class CreateTerminalRequest {
   final String command;
 
   /// Arguments to pass to the command
+  @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<String>? args;
 
   /// Working directory for the command (defaults to current directory)
   final String? cwd;
 
   /// Environment variables to set for the command
+  @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<EnvVariable>? env;
 
   /// Optional limit for terminal output bytes returned in responses.
@@ -1308,7 +1363,13 @@ class CreateTerminalRequest {
   });
 
   factory CreateTerminalRequest.fromJson(Map<String, dynamic> json) =>
-      _$CreateTerminalRequestFromJson(json);
+      _$CreateTerminalRequestFromJson({
+        ...json,
+        'outputByteLimit': _optionalUnsignedInteger(
+          json['outputByteLimit'],
+          'outputByteLimit',
+        ),
+      });
 
   Map<String, dynamic> toJson() => _$CreateTerminalRequestToJson(this);
 }
@@ -1469,6 +1530,8 @@ class SessionCapabilities {
   @JsonKey(includeIfNull: false)
   final SessionAdditionalDirectoriesCapabilities? additionalDirectories;
   @JsonKey(includeIfNull: false)
+  final SessionSystemPromptCapabilities? systemPrompt;
+  @JsonKey(includeIfNull: false)
   final SessionCloseCapabilities? close;
 
   SessionCapabilities({
@@ -1478,13 +1541,81 @@ class SessionCapabilities {
     this.resume,
     this.delete,
     this.additionalDirectories,
+    this.systemPrompt,
     this.close,
   });
 
   factory SessionCapabilities.fromJson(Map<String, dynamic> json) =>
-      _$SessionCapabilitiesFromJson(json);
+      _$SessionCapabilitiesFromJson(
+        _normalizeOptionalObjects(json, [
+          'list',
+          'delete',
+          'additionalDirectories',
+          'systemPrompt',
+          'fork',
+          'resume',
+          'close',
+        ]),
+      );
 
   Map<String, dynamic> toJson() => _$SessionCapabilitiesToJson(this);
+}
+
+/// Advertises support for client instructions in `append` mode.
+@JsonSerializable(explicitToJson: true)
+class SessionSystemPromptCapabilities {
+  @JsonKey(name: '_meta', includeIfNull: false)
+  final Map<String, dynamic>? meta;
+  @JsonKey(includeIfNull: false)
+  final SessionSystemPromptModeCapabilities? mode;
+
+  SessionSystemPromptCapabilities({this.meta, this.mode});
+
+  factory SessionSystemPromptCapabilities.fromJson(Map<String, dynamic> json) =>
+      _$SessionSystemPromptCapabilitiesFromJson(
+        _normalizeOptionalObjects(json, ['mode']),
+      );
+
+  Map<String, dynamic> toJson() =>
+      _$SessionSystemPromptCapabilitiesToJson(this);
+}
+
+/// Advertises supported modes beyond `append`.
+@JsonSerializable(explicitToJson: true)
+class SessionSystemPromptModeCapabilities {
+  @JsonKey(name: '_meta', includeIfNull: false)
+  final Map<String, dynamic>? meta;
+  @JsonKey(includeIfNull: false)
+  final SessionSystemPromptOverrideCapabilities? override;
+
+  SessionSystemPromptModeCapabilities({this.meta, this.override});
+
+  factory SessionSystemPromptModeCapabilities.fromJson(
+    Map<String, dynamic> json,
+  ) => _$SessionSystemPromptModeCapabilitiesFromJson(
+    _normalizeOptionalObjects(json, ['override']),
+  );
+
+  Map<String, dynamic> toJson() =>
+      _$SessionSystemPromptModeCapabilitiesToJson(this);
+}
+
+/// Advertises the ability to replace default instructions with `override`.
+@JsonSerializable()
+class SessionSystemPromptOverrideCapabilities {
+  @JsonKey(name: '_meta', includeIfNull: false)
+  final Map<String, dynamic>? meta;
+
+  SessionSystemPromptOverrideCapabilities({this.meta});
+
+  factory SessionSystemPromptOverrideCapabilities.fromJson(
+    Map<String, dynamic> json,
+  ) => _$SessionSystemPromptOverrideCapabilitiesFromJson(
+    _normalizeOptionalObjects(json, const []),
+  );
+
+  Map<String, dynamic> toJson() =>
+      _$SessionSystemPromptOverrideCapabilitiesToJson(this);
 }
 
 @JsonSerializable()
@@ -1851,7 +1982,14 @@ class AuthMethod {
   });
 
   factory AuthMethod.fromJson(Map<String, dynamic> json) =>
-      _$AuthMethodFromJson(json);
+      _$AuthMethodFromJson({
+        ...json,
+        if (json['type'] == 'terminal') ...{
+          'args': _defaultNullList(json, 'args'),
+          if (json.containsKey('env') && json['env'] == null)
+            'env': <String, String>{},
+        },
+      });
 
   Map<String, dynamic> toJson() => _$AuthMethodToJson(this);
 }
@@ -2692,6 +2830,28 @@ class TerminalToolCallContent extends ToolCallContent {
   Map<String, dynamic> toJson() => _$TerminalToolCallContentToJson(this);
 }
 
+/// A display reference to another session, such as a subagent.
+@JsonSerializable()
+class SessionToolCallContent extends ToolCallContent {
+  @JsonKey(name: '_meta', includeIfNull: false)
+  final Map<String, dynamic>? meta;
+  final SessionId sessionId;
+
+  SessionToolCallContent({this.meta, required this.sessionId});
+
+  String get type => 'session';
+
+  factory SessionToolCallContent.fromJson(Map<String, dynamic> json) =>
+      _$SessionToolCallContentFromJson(
+        _normalizeOptionalObjects(json, const []),
+      );
+
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    ..._$SessionToolCallContentToJson(this),
+  };
+}
+
 /// A file location being accessed or modified by a tool.
 ///
 /// Enables clients to implement "follow-along" features that track
@@ -3115,13 +3275,33 @@ int _requiredUInt16(Object? value, String field) {
   );
 }
 
-int? _optionalUInt32(Object? value) {
+int? _optionalUnsignedInteger(Object? value, String field, {int? max}) {
   if (value == null) return null;
-  if (value is num && value.isFinite && value == value.truncateToDouble()) {
-    final parsed = value.toInt();
-    if (parsed >= 0 && parsed <= 4294967295) return parsed;
+  if (value is int && value >= 0 && (max == null || value <= max)) {
+    return value;
   }
-  return null;
+  if (value is double &&
+      value >= 0 &&
+      value < 9223372036854775808.0 &&
+      value == value.truncateToDouble() &&
+      (max == null || value <= max)) {
+    return value.toInt();
+  }
+  throw ArgumentError.value(
+    value,
+    field,
+    'Expected an unsigned integer in range',
+  );
+}
+
+Object? _defaultNullList(Map<dynamic, dynamic> json, String key) =>
+    json.containsKey(key) ? json[key] ?? const [] : null;
+
+Object _requiredDefaultNullList(Map<dynamic, dynamic> json, String key) {
+  if (!json.containsKey(key)) {
+    throw FormatException('Missing required field "$key"');
+  }
+  return json[key] ?? const [];
 }
 
 Map<String, dynamic> _wireObject(Object? value) =>
@@ -3198,6 +3378,7 @@ ClientCapabilities _clientCapabilitiesFromJson(Map<String, dynamic> json) {
   final auth = _wireObject(json['auth']);
   final session = _optionalWireObject(json['session']);
   final configOptions = _optionalWireObject(session?['configOptions']);
+  final subagents = _optionalWireObject(json['subagents']);
   final elicitation = _optionalWireObject(json['elicitation']);
   final plan = _optionalWireObject(json['plan']);
   final notices = _optionalWireObject(json['notices']);
@@ -3215,6 +3396,7 @@ ClientCapabilities _clientCapabilitiesFromJson(Map<String, dynamic> json) {
     },
     'terminal': _boolOrFalse(json['terminal']),
     'session': _normalizeClientSession(session, configOptions),
+    'subagents': subagents,
     'auth': _normalizeOptionalObjects(auth, const [])
       ..['terminal'] = _boolOrFalse(auth['terminal']),
     'elicitation': elicitation == null
@@ -3273,14 +3455,7 @@ AgentCapabilities _agentCapabilitiesFromJson(Map<String, dynamic> json) {
       if (prompt.containsKey('_meta'))
         '_meta': _optionalWireObject(prompt['_meta']),
     },
-    'sessionCapabilities': _normalizeOptionalObjects(session, [
-      'list',
-      'delete',
-      'additionalDirectories',
-      'fork',
-      'resume',
-      'close',
-    ]),
+    'sessionCapabilities': session,
     'auth': _normalizeOptionalObjects(auth, ['logout']),
     'providers': providers == null
         ? null
@@ -3349,8 +3524,12 @@ InitializeResponse _initializeResponseFromJson(Map<String, dynamic> json) =>
 ReadTextFileRequest _readTextFileRequestFromJson(Map<String, dynamic> json) =>
     _$ReadTextFileRequestFromJson({
       ...json,
-      'line': _optionalUInt32(json['line']),
-      'limit': _optionalUInt32(json['limit']),
+      'line': _optionalUnsignedInteger(json['line'], 'line', max: 4294967295),
+      'limit': _optionalUnsignedInteger(
+        json['limit'],
+        'limit',
+        max: 4294967295,
+      ),
     });
 
 /// Protocol method constants for agent-side requests

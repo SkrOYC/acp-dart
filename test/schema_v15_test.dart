@@ -268,52 +268,57 @@ void main() {
     }
   });
 
-  test(
-    'upstream numeric bounds and read-file default-on-error are applied',
-    () {
-      expect(
-        () => InitializeRequest.fromJson({'protocolVersion': 65536}),
-        throwsArgumentError,
-      );
-      expect(
-        () => InitializeRequest.fromJson({'protocolVersion': -1}),
-        throwsArgumentError,
-      );
-      final normalized = ReadTextFileRequest.fromJson({
+  test('upstream initialize and read-file numeric bounds are applied', () {
+    expect(
+      () => InitializeRequest.fromJson({'protocolVersion': 65536}),
+      throwsArgumentError,
+    );
+    expect(
+      () => InitializeRequest.fromJson({'protocolVersion': -1}),
+      throwsArgumentError,
+    );
+    expect(
+      () => ReadTextFileRequest.fromJson({
         'sessionId': 's1',
         'path': '/file',
         'line': -1,
-        'limit': 4294967296,
-      });
-      expect(normalized.line, isNull);
-      expect(normalized.limit, isNull);
-      final valid = ReadTextFileRequest.fromJson({
+      }),
+      throwsArgumentError,
+    );
+    expect(
+      () => ReadTextFileRequest.fromJson({
         'sessionId': 's1',
         'path': '/file',
-        'line': 0,
-        'limit': 4294967295,
-      });
-      expect(valid.line, 0);
-      expect(valid.limit, 4294967295);
-      expect(
-        ReadTextFileRequest.fromJson({
-          'sessionId': 's1',
-          'path': '/file',
-          'line': 2.0,
-          'limit': 3.25,
-        }).line,
-        2,
-      );
-      expect(
-        ReadTextFileRequest.fromJson({
-          'sessionId': 's1',
-          'path': '/file',
-          'limit': 3.25,
-        }).limit,
-        isNull,
-      );
-    },
-  );
+        'limit': 4294967296,
+      }),
+      throwsArgumentError,
+    );
+    final valid = ReadTextFileRequest.fromJson({
+      'sessionId': 's1',
+      'path': '/file',
+      'line': 0,
+      'limit': 4294967295,
+    });
+    expect(valid.line, 0);
+    expect(valid.limit, 4294967295);
+    expect(
+      ReadTextFileRequest.fromJson({
+        'sessionId': 's1',
+        'path': '/file',
+        'line': 2.0,
+        'limit': null,
+      }).line,
+      2,
+    );
+    expect(
+      () => ReadTextFileRequest.fromJson({
+        'sessionId': 's1',
+        'path': '/file',
+        'limit': 3.25,
+      }),
+      throwsArgumentError,
+    );
+  });
 
   test('configuration request and option discriminators reject mismatches', () {
     expect(

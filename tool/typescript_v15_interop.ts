@@ -1,5 +1,7 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
+
+import { loadPeerSdk, type AnyMessage } from "./typescript_peer/sdk.ts";
 
 type SessionMessage =
   | { kind: "stop"; response: { stopReason: string } }
@@ -34,24 +36,11 @@ type PermissionContext = {
 };
 
 const root = process.env.ACP_DART_ROOT;
-const sdkRoot = process.env.ACP_TYPESCRIPT_SDK_DIR;
-if (!root || !sdkRoot) {
-  throw new Error("Set ACP_DART_ROOT and ACP_TYPESCRIPT_SDK_DIR");
+if (!root) {
+  throw new Error("Set ACP_DART_ROOT");
 }
 
-const acp = await import(`${sdkRoot}/src/acp.ts`);
-const sdkTag = execFileSync(
-  "git",
-  ["-C", sdkRoot, "describe", "--tags", "--exact-match", "HEAD"],
-  {
-    encoding: "utf8",
-  },
-).trim();
-if (sdkTag !== "v1.5.0") {
-  throw new Error(
-    `Expected TypeScript SDK tag v1.5.0, found ${sdkTag || "untagged"}`,
-  );
-}
+const { acp } = await loadPeerSdk();
 const agent = spawn("dart", ["run", "example/agent.dart"], {
   cwd: root,
   stdio: ["pipe", "pipe", "inherit"],
@@ -85,7 +74,7 @@ try {
   // A malformed line must not prevent the next valid request from being read.
   agentStdin.write("{malformed-json}\n");
   const app = acp
-    .client({ name: "typescript-v1.5-interop" })
+    .client({ name: "typescript-stdio-interop" })
     .onRequest(
       acp.methods.client.session.requestPermission,
       (ctx: PermissionContext) => {
@@ -102,8 +91,8 @@ try {
   const transportWriter = transport.writable.getWriter();
   const observedTransport = {
     readable: transport.readable,
-    writable: new WritableStream({
-      write(message: unknown) {
+    writable: new WritableStream<AnyMessage>({
+      write(message) {
         if (
           typeof message === "object" &&
           message !== null &&

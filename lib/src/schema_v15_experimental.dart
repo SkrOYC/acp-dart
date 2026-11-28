@@ -1,4 +1,4 @@
-// Experimental payloads from the TypeScript SDK v1.5 schema.
+// Payloads introduced in the TypeScript SDK v1.5 schema.
 import 'schema.dart';
 import 'content_block_converter.dart';
 
@@ -1033,6 +1033,7 @@ class V15PlanItems extends V15PlanUpdateContent {
   });
 }
 
+/// File-only plans from the legacy v1.5 schema.
 class V15PlanFile extends V15PlanUpdateContent {
   final String planId;
   final String uri;
@@ -1061,14 +1062,17 @@ class V15PlanFile extends V15PlanUpdateContent {
   });
 }
 
+/// Markdown plan content with an optional absolute plan file path.
 class V15PlanMarkdown extends V15PlanUpdateContent {
   final String planId;
   final String content;
+  final String? path;
   final Object? meta;
   final V15Json extras;
   V15PlanMarkdown({
     required this.planId,
     required this.content,
+    this.path,
     this.meta,
     V15Json? extras,
   }) : extras = extras ?? {};
@@ -1077,14 +1081,20 @@ class V15PlanMarkdown extends V15PlanUpdateContent {
   factory V15PlanMarkdown.fromJson(V15Json json) => V15PlanMarkdown(
     planId: json['planId'] as String,
     content: json['content'] as String,
+    path: json['path'] is String ? json['path'] as String : null,
     meta: _metaValue(json),
-    extras: _extras(json, {'type', 'planId', 'content', '_meta'}),
+    extras: _extras(
+      json,
+      {'type', 'planId', 'content', 'path', '_meta'},
+      {'path'},
+    ),
   );
   @override
   V15Json toJson() => _encode(extras, {
     'type': type,
     'planId': planId,
     'content': content,
+    if (path != null) 'path': path,
     if (meta != null || extras.containsKey('_meta')) '_meta': meta,
   });
 }

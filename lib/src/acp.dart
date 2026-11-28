@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:acp_dart/src/schema.dart';
 import 'package:acp_dart/src/schema_v15_experimental.dart';
@@ -176,6 +177,8 @@ mixin ClientV15Handler {
 
 /// Pending response promise container
 class _PendingResponse {
+  static final abandoned = _PendingResponse((_) {}, (_) {});
+
   final void Function(dynamic) resolve;
   final void Function(dynamic) reject;
 
@@ -184,6 +187,7 @@ class _PendingResponse {
 
 /// Request error for ACP/JSON-RPC communication
 class RequestError implements Exception {
+  static const int resourceNotFoundCode = -32002;
   static const int requestCancelledCode = -32800;
 
   final int code;
@@ -225,11 +229,18 @@ class RequestError implements Exception {
   /// Resource, such as a file, was not found
   static RequestError resourceNotFound([String? uri]) {
     return RequestError(
-      -32002,
+      resourceNotFoundCode,
       'Resource not found',
       uri != null ? {'uri': uri} : null,
     );
   }
+
+  /// The requested session does not exist or is inactive on this connection.
+  static RequestError sessionNotFound(String sessionId) => RequestError(
+    resourceNotFoundCode,
+    'Resource not found',
+    {'sessionId': sessionId},
+  );
 
   /// The request was cancelled.
   static RequestError requestCancelled([dynamic data]) {
@@ -306,27 +317,40 @@ class Connection {
   }
 
   /// Sends a request and notifies the peer when [cancellation] completes.
-  /// The response future remains pending until the peer responds or closes.
+  /// Set [stopWaitingOnCancel] to complete the response future with a
+  /// cancellation error immediately and discard the peer's eventual response.
+  /// By default, the future waits for the peer to respond or close.
   Future<T> sendRequestWithCancellation<T>(
     String method, {
     required Future<void> cancellation,
     dynamic params,
+    bool stopWaitingOnCancel = false,
   }) {
-    return _sendRequest<T>(method, params, cancellation: cancellation);
+    return _sendRequest<T>(
+      method,
+      params,
+      cancellation: cancellation,
+      stopWaitingOnCancel: stopWaitingOnCancel,
+    );
   }
 
   Future<T> _sendRequest<T>(
     String method,
     dynamic params, {
     Future<void>? cancellation,
+    bool stopWaitingOnCancel = false,
   }) {
     if (_isClosed) return Future<T>.error(_closeReason!);
     final id = _nextRequestId++;
     final completer = Completer<T>();
-    _pendingResponses[id] = _PendingResponse(
-      (value) => completer.complete(value as T),
-      (error) => completer.completeError(error),
-    );
+    final pending = _PendingResponse((value) {
+      try {
+        completer.complete(value as T);
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    }, (error) => completer.completeError(error));
+    _pendingResponses[id] = pending;
     _sendMessage({
       'jsonrpc': '2.0',
       'id': id,
@@ -341,11 +365,14 @@ class Connection {
       unawaited(
         cancellation
             .then<void>((_) async {
-              if (_pendingResponses.containsKey(id) && !_isClosed) {
-                await sendCancelRequestNotification(
-                  CancelRequestNotification(requestId: id),
-                );
+              if (!identical(_pendingResponses[id], pending)) return;
+              if (stopWaitingOnCancel) {
+                _pendingResponses[id] = _PendingResponse.abandoned;
+                pending.reject(RequestError.requestCancelled());
               }
+              await sendCancelRequestNotification(
+                CancelRequestNotification(requestId: id),
+              );
             })
             .catchError((Object error) async {
               close(error);
@@ -382,7 +409,8 @@ class Connection {
     RequestId requestId, {
     Map<String, dynamic>? meta,
   }) async {
-    final pending = _pendingResponses.containsKey(requestId);
+    final response = _pendingResponses[requestId];
+    final pending = response != null && response != _PendingResponse.abandoned;
     await sendCancelRequestNotification(
       CancelRequestNotification(meta: meta, requestId: requestId),
     );
@@ -542,8 +570,8 @@ class Connection {
 
     try {
       await _notificationHandler(method, params);
-    } catch (error) {
-      print('Error handling notification $method: $error');
+    } catch (_) {
+      developer.log('ACP notification handler failed', name: 'acp_dart');
     }
   }
 
@@ -566,7 +594,10 @@ class Connection {
         );
       }
     } else {
-      print('Received response for unknown request id: $id');
+      developer.log(
+        'ACP received a response for an unknown request',
+        name: 'acp_dart',
+      );
     }
   }
 
@@ -575,7 +606,7 @@ class Connection {
     if (_isClosed) return Future<void>.error(_closeReason!);
     final write = _writeQueue.then<void>((_) async {
       if (_isClosed) throw _closeReason!;
-      _stream.writable.add(message);
+      await _stream.send(message);
     });
     _writeQueue = write.catchError((Object error) async {
       close(error);
@@ -718,7 +749,9 @@ class AgentSideConnection implements Client {
       T Function(Map<String, dynamic>) fromJson,
       Future<dynamic>? Function(T) handler,
     ) async {
-      final validatedParams = fromJson(params as Map<String, dynamic>);
+      final validatedParams = fromJson(
+        params as Map<String, dynamic>? ?? const {},
+      );
       final result = await handler(validatedParams);
       if (result == null) {
         throw RequestError.methodNotFound(method);
@@ -1420,15 +1453,27 @@ class ClientSideConnection implements Agent {
   Future<DeleteSessionResponse> deleteSession(
     DeleteSessionRequest params,
   ) async => _decodeTypedResponse(
-    await _connection.sendRequest('session/delete', params.toJson()),
+    await _endSession('session/delete', params.toJson()),
     DeleteSessionResponse.fromJson,
   );
 
   Future<CloseSessionResponse> closeSession(CloseSessionRequest params) async =>
       _decodeTypedResponse(
-        await _connection.sendRequest('session/close', params.toJson()),
+        await _endSession('session/close', params.toJson()),
         CloseSessionResponse.fromJson,
       );
+
+  Future<Object?> _endSession(
+    String method,
+    Map<String, dynamic> params,
+  ) async {
+    try {
+      return await _connection.sendRequest<Object?>(method, params);
+    } on RequestError catch (error) {
+      if (error.code != RequestError.resourceNotFoundCode) rethrow;
+      return <String, dynamic>{};
+    }
+  }
 
   Future<LogoutResponse> logout(LogoutRequest params) async =>
       _decodeTypedResponse(

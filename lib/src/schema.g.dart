@@ -56,6 +56,11 @@ ClientCapabilities _$ClientCapabilitiesFromJson(Map<String, dynamic> json) =>
           : ClientSessionCapabilities.fromJson(
               json['session'] as Map<String, dynamic>,
             ),
+      subagents: json['subagents'] == null
+          ? null
+          : SubagentCapabilities.fromJson(
+              json['subagents'] as Map<String, dynamic>,
+            ),
       plan: json['plan'] == null
           ? null
           : PlanCapabilities.fromJson(json['plan'] as Map<String, dynamic>),
@@ -86,6 +91,7 @@ Map<String, dynamic> _$ClientCapabilitiesToJson(ClientCapabilities instance) =>
       'fs': instance.fs,
       'terminal': instance.terminal,
       'session': ?instance.session,
+      'subagents': ?instance.subagents,
       'plan': ?instance.plan,
       'notices': ?instance.notices,
       'auth': ?instance.auth,
@@ -297,20 +303,24 @@ Map<String, dynamic> _$AuthenticateRequestToJson(
   AuthenticateRequest instance,
 ) => <String, dynamic>{'_meta': ?instance.meta, 'methodId': instance.methodId};
 
-NewSessionRequest _$NewSessionRequestFromJson(Map<String, dynamic> json) =>
-    NewSessionRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      cwd: json['cwd'] as String,
-      additionalDirectories: (json['additionalDirectories'] as List<dynamic>?)
+NewSessionRequest _$NewSessionRequestFromJson(
+  Map<String, dynamic> json,
+) => NewSessionRequest(
+  meta: json['_meta'] as Map<String, dynamic>?,
+  cwd: json['cwd'] as String,
+  additionalDirectories:
+      (_defaultNullList(json, 'additionalDirectories') as List<dynamic>?)
           ?.map((e) => e as String)
           .toList(),
-      mcpServers: (json['mcpServers'] as List<dynamic>)
-          .map(
-            (e) =>
-                const McpServerConverter().fromJson(e as Map<String, dynamic>),
-          )
-          .toList(),
-    );
+  mcpServers: (_requiredDefaultNullList(json, 'mcpServers') as List<dynamic>)
+      .map(
+        (e) => const McpServerConverter().fromJson(e as Map<String, dynamic>),
+      )
+      .toList(),
+  systemPrompt: json['systemPrompt'] == null
+      ? null
+      : SystemPrompt.fromJson(json['systemPrompt'] as Map<String, dynamic>),
+);
 
 Map<String, dynamic> _$NewSessionRequestToJson(NewSessionRequest instance) =>
     <String, dynamic>{
@@ -320,6 +330,27 @@ Map<String, dynamic> _$NewSessionRequestToJson(NewSessionRequest instance) =>
       'mcpServers': instance.mcpServers
           .map(const McpServerConverter().toJson)
           .toList(),
+      'systemPrompt': ?instance.systemPrompt?.toJson(),
+    };
+
+SystemPrompt _$SystemPromptFromJson(Map<String, dynamic> json) => SystemPrompt(
+  meta: json['_meta'] as Map<String, dynamic>?,
+  mode: json['mode'] as String,
+  content: (json['content'] as List<dynamic>)
+      .map(
+        (e) =>
+            const ContentBlockConverter().fromJson(e as Map<String, dynamic>),
+      )
+      .toList(),
+);
+
+Map<String, dynamic> _$SystemPromptToJson(SystemPrompt instance) =>
+    <String, dynamic>{
+      '_meta': ?instance.meta,
+      'mode': instance.mode,
+      'content': instance.content
+          .map(const ContentBlockConverter().toJson)
+          .toList(),
     };
 
 HttpMcpServer _$HttpMcpServerFromJson(Map<String, dynamic> json) =>
@@ -328,7 +359,7 @@ HttpMcpServer _$HttpMcpServerFromJson(Map<String, dynamic> json) =>
       type: json['type'] as String? ?? 'http',
       name: json['name'] as String,
       url: json['url'] as String,
-      headers: (json['headers'] as List<dynamic>)
+      headers: (_requiredDefaultNullList(json, 'headers') as List<dynamic>)
           .map((e) => HttpHeader.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
@@ -347,7 +378,7 @@ SseMcpServer _$SseMcpServerFromJson(Map<String, dynamic> json) => SseMcpServer(
   type: json['type'] as String? ?? 'sse',
   name: json['name'] as String,
   url: json['url'] as String,
-  headers: (json['headers'] as List<dynamic>)
+  headers: (_requiredDefaultNullList(json, 'headers') as List<dynamic>)
       .map((e) => HttpHeader.fromJson(e as Map<String, dynamic>))
       .toList(),
 );
@@ -377,9 +408,11 @@ Map<String, dynamic> _$HttpHeaderToJson(HttpHeader instance) =>
 StdioMcpServer _$StdioMcpServerFromJson(Map<String, dynamic> json) =>
     StdioMcpServer(
       meta: json['_meta'] as Map<String, dynamic>?,
-      args: (json['args'] as List<dynamic>).map((e) => e as String).toList(),
+      args: (_requiredDefaultNullList(json, 'args') as List<dynamic>)
+          .map((e) => e as String)
+          .toList(),
       command: json['command'] as String,
-      env: (json['env'] as List<dynamic>)
+      env: (_requiredDefaultNullList(json, 'env') as List<dynamic>)
           .map((e) => EnvVariable.fromJson(e as Map<String, dynamic>))
           .toList(),
       name: json['name'] as String,
@@ -407,21 +440,25 @@ Map<String, dynamic> _$EnvVariableToJson(EnvVariable instance) =>
       'value': instance.value,
     };
 
-LoadSessionRequest _$LoadSessionRequestFromJson(Map<String, dynamic> json) =>
-    LoadSessionRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      cwd: json['cwd'] as String,
-      additionalDirectories: (json['additionalDirectories'] as List<dynamic>?)
+LoadSessionRequest _$LoadSessionRequestFromJson(
+  Map<String, dynamic> json,
+) => LoadSessionRequest(
+  meta: json['_meta'] as Map<String, dynamic>?,
+  cwd: json['cwd'] as String,
+  additionalDirectories:
+      (_defaultNullList(json, 'additionalDirectories') as List<dynamic>?)
           ?.map((e) => e as String)
           .toList(),
-      mcpServers: (json['mcpServers'] as List<dynamic>)
-          .map(
-            (e) =>
-                const McpServerConverter().fromJson(e as Map<String, dynamic>),
-          )
-          .toList(),
-      sessionId: json['sessionId'] as String,
-    );
+  mcpServers: (_requiredDefaultNullList(json, 'mcpServers') as List<dynamic>)
+      .map(
+        (e) => const McpServerConverter().fromJson(e as Map<String, dynamic>),
+      )
+      .toList(),
+  sessionId: json['sessionId'] as String,
+  systemPrompt: json['systemPrompt'] == null
+      ? null
+      : SystemPrompt.fromJson(json['systemPrompt'] as Map<String, dynamic>),
+);
 
 Map<String, dynamic> _$LoadSessionRequestToJson(LoadSessionRequest instance) =>
     <String, dynamic>{
@@ -432,6 +469,7 @@ Map<String, dynamic> _$LoadSessionRequestToJson(LoadSessionRequest instance) =>
           .map(const McpServerConverter().toJson)
           .toList(),
       'sessionId': instance.sessionId,
+      'systemPrompt': ?instance.systemPrompt?.toJson(),
     };
 
 ForkSessionRequest _$ForkSessionRequestFromJson(Map<String, dynamic> json) =>
@@ -555,6 +593,9 @@ ResumeSessionRequest _$ResumeSessionRequestFromJson(
       )
       .toList(),
   sessionId: json['sessionId'] as String,
+  systemPrompt: json['systemPrompt'] == null
+      ? null
+      : SystemPrompt.fromJson(json['systemPrompt'] as Map<String, dynamic>),
 );
 
 Map<String, dynamic> _$ResumeSessionRequestToJson(
@@ -567,6 +608,7 @@ Map<String, dynamic> _$ResumeSessionRequestToJson(
       ?.map(const McpServerConverter().toJson)
       .toList(),
   'sessionId': instance.sessionId,
+  'systemPrompt': ?instance.systemPrompt?.toJson(),
 };
 
 SetSessionModeRequest _$SetSessionModeRequestFromJson(
@@ -934,9 +976,11 @@ CreateTerminalRequest _$CreateTerminalRequestFromJson(
   meta: json['_meta'] as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   command: json['command'] as String,
-  args: (json['args'] as List<dynamic>?)?.map((e) => e as String).toList(),
+  args: (_defaultNullList(json, 'args') as List<dynamic>?)
+      ?.map((e) => e as String)
+      .toList(),
   cwd: json['cwd'] as String?,
-  env: (json['env'] as List<dynamic>?)
+  env: (_defaultNullList(json, 'env') as List<dynamic>?)
       ?.map((e) => EnvVariable.fromJson(e as Map<String, dynamic>))
       .toList(),
   outputByteLimit: (json['outputByteLimit'] as num?)?.toInt(),
@@ -948,9 +992,9 @@ Map<String, dynamic> _$CreateTerminalRequestToJson(
   '_meta': ?instance.meta,
   'sessionId': instance.sessionId,
   'command': instance.command,
-  'args': instance.args,
+  'args': ?instance.args,
   'cwd': instance.cwd,
-  'env': instance.env,
+  'env': ?instance.env,
   'outputByteLimit': instance.outputByteLimit,
 };
 
@@ -1123,6 +1167,11 @@ SessionCapabilities _$SessionCapabilitiesFromJson(
       : SessionAdditionalDirectoriesCapabilities.fromJson(
           json['additionalDirectories'] as Map<String, dynamic>,
         ),
+  systemPrompt: json['systemPrompt'] == null
+      ? null
+      : SessionSystemPromptCapabilities.fromJson(
+          json['systemPrompt'] as Map<String, dynamic>,
+        ),
   close: json['close'] == null
       ? null
       : SessionCloseCapabilities.fromJson(
@@ -1139,8 +1188,55 @@ Map<String, dynamic> _$SessionCapabilitiesToJson(
   'resume': ?instance.resume,
   'delete': ?instance.delete,
   'additionalDirectories': ?instance.additionalDirectories,
+  'systemPrompt': ?instance.systemPrompt,
   'close': ?instance.close,
 };
+
+SessionSystemPromptCapabilities _$SessionSystemPromptCapabilitiesFromJson(
+  Map<String, dynamic> json,
+) => SessionSystemPromptCapabilities(
+  meta: json['_meta'] as Map<String, dynamic>?,
+  mode: json['mode'] == null
+      ? null
+      : SessionSystemPromptModeCapabilities.fromJson(
+          json['mode'] as Map<String, dynamic>,
+        ),
+);
+
+Map<String, dynamic> _$SessionSystemPromptCapabilitiesToJson(
+  SessionSystemPromptCapabilities instance,
+) => <String, dynamic>{
+  '_meta': ?instance.meta,
+  'mode': ?instance.mode?.toJson(),
+};
+
+SessionSystemPromptModeCapabilities
+_$SessionSystemPromptModeCapabilitiesFromJson(Map<String, dynamic> json) =>
+    SessionSystemPromptModeCapabilities(
+      meta: json['_meta'] as Map<String, dynamic>?,
+      override: json['override'] == null
+          ? null
+          : SessionSystemPromptOverrideCapabilities.fromJson(
+              json['override'] as Map<String, dynamic>,
+            ),
+    );
+
+Map<String, dynamic> _$SessionSystemPromptModeCapabilitiesToJson(
+  SessionSystemPromptModeCapabilities instance,
+) => <String, dynamic>{
+  '_meta': ?instance.meta,
+  'override': ?instance.override?.toJson(),
+};
+
+SessionSystemPromptOverrideCapabilities
+_$SessionSystemPromptOverrideCapabilitiesFromJson(Map<String, dynamic> json) =>
+    SessionSystemPromptOverrideCapabilities(
+      meta: json['_meta'] as Map<String, dynamic>?,
+    );
+
+Map<String, dynamic> _$SessionSystemPromptOverrideCapabilitiesToJson(
+  SessionSystemPromptOverrideCapabilities instance,
+) => <String, dynamic>{'_meta': ?instance.meta};
 
 SessionDeleteCapabilities _$SessionDeleteCapabilitiesFromJson(
   Map<String, dynamic> json,
@@ -2199,6 +2295,20 @@ Map<String, dynamic> _$TerminalToolCallContentToJson(
   'terminalId': instance.terminalId,
 };
 
+SessionToolCallContent _$SessionToolCallContentFromJson(
+  Map<String, dynamic> json,
+) => SessionToolCallContent(
+  meta: json['_meta'] as Map<String, dynamic>?,
+  sessionId: json['sessionId'] as String,
+);
+
+Map<String, dynamic> _$SessionToolCallContentToJson(
+  SessionToolCallContent instance,
+) => <String, dynamic>{
+  '_meta': ?instance.meta,
+  'sessionId': instance.sessionId,
+};
+
 ToolCallLocation _$ToolCallLocationFromJson(Map<String, dynamic> json) =>
     ToolCallLocation(
       meta: json['_meta'] as Map<String, dynamic>?,
@@ -2526,3 +2636,54 @@ UnknownSessionUpdate _$UnknownSessionUpdateFromJson(
 Map<String, dynamic> _$UnknownSessionUpdateToJson(
   UnknownSessionUpdate instance,
 ) => <String, dynamic>{'rawJson': instance.rawJson};
+
+SubagentCapabilities _$SubagentCapabilitiesFromJson(
+  Map<String, dynamic> json,
+) => SubagentCapabilities(meta: json['_meta'] as Map<String, dynamic>?);
+
+Map<String, dynamic> _$SubagentCapabilitiesToJson(
+  SubagentCapabilities instance,
+) => <String, dynamic>{'_meta': ?instance.meta};
+
+SubagentSessionCapabilities _$SubagentSessionCapabilitiesFromJson(
+  Map<String, dynamic> json,
+) => SubagentSessionCapabilities(
+  meta: json['_meta'] as Map<String, dynamic>?,
+  cancel: json['cancel'] == null
+      ? null
+      : SessionCancelCapabilities.fromJson(
+          json['cancel'] as Map<String, dynamic>,
+        ),
+);
+
+Map<String, dynamic> _$SubagentSessionCapabilitiesToJson(
+  SubagentSessionCapabilities instance,
+) => <String, dynamic>{
+  '_meta': ?instance.meta,
+  'cancel': ?instance.cancel?.toJson(),
+};
+
+SessionCancelCapabilities _$SessionCancelCapabilitiesFromJson(
+  Map<String, dynamic> json,
+) => SessionCancelCapabilities(meta: json['_meta'] as Map<String, dynamic>?);
+
+Map<String, dynamic> _$SessionCancelCapabilitiesToJson(
+  SessionCancelCapabilities instance,
+) => <String, dynamic>{'_meta': ?instance.meta};
+
+SessionMessageChunk _$SessionMessageChunkFromJson(Map<String, dynamic> json) =>
+    SessionMessageChunk(
+      messageId: json['messageId'] as String,
+      content: const ContentBlockConverter().fromJson(
+        json['content'] as Map<String, dynamic>,
+      ),
+      meta: json['_meta'] as Map<String, dynamic>?,
+    );
+
+Map<String, dynamic> _$SessionMessageChunkToJson(
+  SessionMessageChunk instance,
+) => <String, dynamic>{
+  'messageId': instance.messageId,
+  'content': const ContentBlockConverter().toJson(instance.content),
+  '_meta': ?instance.meta,
+};
