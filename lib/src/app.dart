@@ -216,7 +216,6 @@ class AgentApp {
   final Map<String, AppRequestHandler> _requests = {};
   final Map<String, AppNotificationHandler> _notifications = {};
   final List<AppConnectHandler> _connectHandlers = [];
-  Future<void>? _initializeWrittenForConnect;
 
   AgentApp onRequest(String method, AppRequestHandler handler) {
     _requests[method] = handler;
@@ -253,8 +252,7 @@ class AgentApp {
   }
 
   AppContext connect(AcpStream stream) {
-    final initializeWritten = _initializeWrittenForConnect;
-    _initializeWrittenForConnect = null;
+    final transportConnect = _transportConnect;
     final initialize = agentMethods['initialize']!;
     var initialized = false;
     late final AppContext context;
@@ -303,7 +301,7 @@ class AgentApp {
         _connectHandlers,
         context,
         connection,
-        startWhen: initializeWritten,
+        startWhen: transportConnect?.startWhen(context),
       ),
     );
     return context;
@@ -313,18 +311,39 @@ class AgentApp {
       _runWhileConnected(connect(stream), operation);
 }
 
+class _TransportConnect {
+  _TransportConnect(this.initializeWritten) {
+    connection.future.ignore();
+  }
+
+  final Future<void> initializeWritten;
+  final connection = Completer<AppContext>();
+
+  Future<void> startWhen(AppContext context) async {
+    if (identical(await connection.future, context)) await initializeWritten;
+  }
+}
+
+_TransportConnect? _transportConnect;
+
 AppContext connectAgentTransport(
   AgentApp app,
   AcpStream stream,
   Future<void> initializeWritten,
 ) {
-  // Scope the handshake to this virtual connect call, including stream wrappers.
-  final previous = app._initializeWrittenForConnect;
-  app._initializeWrittenForConnect = initializeWritten;
+  // The synchronous override can wrap the stream or delegate to another app.
+  // Only the context it returns needs to await the transport handshake.
+  final previous = _transportConnect;
+  final invocation = _transportConnect = _TransportConnect(initializeWritten);
   try {
-    return app.connect(stream);
+    final context = app.connect(stream);
+    invocation.connection.complete(context);
+    return context;
+  } catch (error, stackTrace) {
+    invocation.connection.completeError(error, stackTrace);
+    rethrow;
   } finally {
-    app._initializeWrittenForConnect = previous;
+    _transportConnect = previous;
   }
 }
 
