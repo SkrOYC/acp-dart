@@ -34,6 +34,22 @@ Future<HttpClientResponse> _post(
   return request.close();
 }
 
+Future<HttpClientRequest> _flushPost(
+  HttpClient client,
+  Uri url,
+  Map<String, dynamic> message,
+  String connectionId,
+) async {
+  final request = await client.postUrl(url);
+  final body = utf8.encode(jsonEncode(message));
+  request.headers.contentType = ContentType.json;
+  request.headers.set('Acp-Connection-Id', connectionId);
+  request.contentLength = body.length;
+  request.add(body);
+  await request.flush().timeout(_timeout);
+  return request;
+}
+
 class _HttpPeer {
   _HttpPeer(this.server, this.onMessage, {this.onDelete}) {
     server.listen((request) async {
@@ -614,13 +630,12 @@ void main() {
           })
           .timeout(_timeout);
 
-      final request = await stalledClient.postUrl(url);
-      final body = utf8.encode(jsonEncode(_request(2, '_blocked', {})));
-      request.headers.contentType = ContentType.json;
-      request.headers.set('Acp-Connection-Id', stalledId);
-      request.contentLength = body.length;
-      request.add(body);
-      await request.flush().timeout(_timeout);
+      final request = await _flushPost(
+        stalledClient,
+        url,
+        _request(2, '_blocked', {}),
+        stalledId,
+      ).timeout(_timeout);
       final blocked = request.close();
 
       expect(await startHealthySession(), {'sessionId': 'healthy-1'});
@@ -631,6 +646,107 @@ void main() {
       await stalled.closed.timeout(_timeout);
       expect(blockedCalls, 0);
       expect(await startHealthySession(), {'sessionId': 'healthy-2'});
+    },
+  );
+
+  test(
+    'draining an SSE queue admits the waiting request and its reply',
+    () async {
+      const outputLimit = 128;
+      final connected = Completer<AppContext>();
+      final barrier = Completer<void>();
+      var sessionCalls = 0;
+      final app = agent()
+          .onConnect(connected.complete)
+          .onRequest('initialize', (_, _) => {'protocolVersion': 1})
+          .onRequest('session/new', (_, _) {
+            sessionCalls++;
+            return {'sessionId': 'after-drain'};
+          })
+          .onNotification('_probe_sent', (_, _) => barrier.complete());
+      final server = await AcpHttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+        agent: app,
+        limits: const AcpHttpServerLimits(
+          maxBufferedBytes: outputLimit,
+          maxOutputStall: Duration(seconds: 30),
+        ),
+      );
+      addTearDown(server.close);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final url = Uri(
+        scheme: 'http',
+        host: server.address.address,
+        port: server.port,
+      );
+      final initialized = await _post(
+        client,
+        url,
+        _request(1, 'initialize', {'protocolVersion': 1}),
+      ).timeout(_timeout);
+      expect(initialized.statusCode, HttpStatus.ok);
+      final connectionId = initialized.headers.value('Acp-Connection-Id')!;
+      await initialized.drain<void>().timeout(_timeout);
+      final context = await connected.future.timeout(_timeout);
+
+      // The oversized notification fills the connection queue before any SSE reader opens.
+      final queued = {'text': 'x' * outputLimit};
+      await context.notify('_fill', queued).timeout(_timeout);
+      final request = await _flushPost(
+        client,
+        url,
+        _request(2, 'session/new', {
+          'cwd': Directory.current.path,
+          'mcpServers': [],
+        }),
+        connectionId,
+      ).timeout(_timeout);
+      var responseArrived = false;
+      final pending = request.close().then((response) {
+        responseArrived = true;
+        return response;
+      });
+      pending.ignore();
+
+      final observed = await _post(client, url, {
+        'jsonrpc': '2.0',
+        'method': '_probe_sent',
+      }, connectionId: connectionId).timeout(_timeout);
+      expect(observed.statusCode, HttpStatus.accepted);
+      await observed.drain<void>().timeout(_timeout);
+      await barrier.future.timeout(_timeout);
+      expect(sessionCalls, 0);
+      expect(responseArrived, isFalse);
+
+      final get = await client.getUrl(url).timeout(_timeout);
+      get.headers.set('Acp-Connection-Id', connectionId);
+      get.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+      final response = await get.close().timeout(_timeout);
+      expect(response.statusCode, HttpStatus.ok);
+      final events = StreamIterator(
+        utf8.decoder
+            .bind(response)
+            .transform(const LineSplitter())
+            .where((line) => line.startsWith('data: '))
+            .map((line) => jsonDecode(line.substring(6))),
+      );
+      addTearDown(events.cancel);
+      expect(await events.moveNext().timeout(_timeout), isTrue);
+      expect(events.current, {
+        'jsonrpc': '2.0',
+        'method': '_fill',
+        'params': queued,
+      });
+
+      final admitted = await pending.timeout(_timeout);
+      expect(admitted.statusCode, HttpStatus.accepted);
+      await admitted.drain<void>().timeout(_timeout);
+      expect(await events.moveNext().timeout(_timeout), isTrue);
+      expect(events.current, _result(2, {'sessionId': 'after-drain'}));
+      expect(sessionCalls, 1);
+      expect(context.isClosed, isFalse);
     },
   );
 

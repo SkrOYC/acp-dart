@@ -630,6 +630,11 @@ void main() {
         final (connectionId, _) = await peer.initialize();
         final response = await peer.request('GET', connectionId: connectionId);
         expect(response.statusCode, HttpStatus.ok);
+        expect(response.headers.value(HttpHeaders.connectionHeader), 'close');
+        expect(
+          response.headers.value(HttpHeaders.transferEncodingHeader),
+          'chunked',
+        );
         final body = utf8.decoder.bind(response).join();
         if (closeByDelete) {
           final deleted = await peer.request(
