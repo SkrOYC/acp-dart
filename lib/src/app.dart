@@ -251,12 +251,7 @@ class AgentApp {
     return this;
   }
 
-  AppContext connect(AcpStream stream) => _connect(stream);
-
-  AppContext _connect(
-    AcpStream stream, {
-    Future<void>? startConnectHandlersWhen,
-  }) {
+  AppContext connect(AcpStream stream) {
     final initialize = agentMethods['initialize']!;
     var initialized = false;
     late final AppContext context;
@@ -305,7 +300,9 @@ class AgentApp {
         _connectHandlers,
         context,
         connection,
-        startWhen: startConnectHandlersWhen,
+        startWhen: stream is InitializingAcpStream
+            ? stream.initializeWritten
+            : null,
       ),
     );
     return context;
@@ -314,12 +311,6 @@ class AgentApp {
   Future<T> connectWith<T>(AcpStream stream, AppOperation<T> operation) async =>
       _runWhileConnected(connect(stream), operation);
 }
-
-AppContext connectAgentTransport(
-  AgentApp app,
-  AcpStream stream,
-  Future<void> initializeWritten,
-) => app._connect(stream, startConnectHandlersWhen: initializeWritten);
 
 /// Client-side app with request and notification handlers.
 class ClientApp {

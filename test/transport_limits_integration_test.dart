@@ -35,7 +35,7 @@ Future<HttpClientResponse> _post(
 }
 
 class _HttpPeer {
-  _HttpPeer(this.server, this.onMessage) {
+  _HttpPeer(this.server, this.onMessage, {this.onDelete}) {
     server.listen((request) async {
       try {
         await _handle(request);
@@ -52,6 +52,7 @@ class _HttpPeer {
     Map<String, dynamic> message,
   )
   onMessage;
+  final Future<void> Function()? onDelete;
   final streams = <String?, HttpResponse>{};
   final deleted = Completer<void>();
   final _streamWaiters = <String?, Completer<HttpResponse>>{};
@@ -98,6 +99,7 @@ class _HttpPeer {
         await onMessage(this, response, message);
       }
     }
+    if (request.method == 'DELETE') await onDelete?.call();
     await response.close();
     if (request.method == 'DELETE' && !deleted.isCompleted) deleted.complete();
   }
@@ -140,13 +142,7 @@ void main() {
   test('HTTP client bounds the complete multiline SSE payload', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
-    final peer = _HttpPeer(server, (peer, response, message) async {
-      final events = peer.streams[null]!;
-      events.write(
-        'data: {"jsonrpc":"2.0",\ndata: "method":"${'x' * 45}"}\n\n',
-      );
-      await events.flush();
-    });
+    final peer = _HttpPeer(server, (_, _, _) {});
     final stream = createHttpStream(
       peer.url.toString(),
       options: const HttpStreamOptions(maxMessageBytes: 64),
@@ -161,7 +157,9 @@ void main() {
         .emit(null, {'jsonrpc': '2.0', 'method': 'ready'})
         .timeout(_timeout);
     expect(await incoming.moveNext().timeout(_timeout), isTrue);
-    await stream.send(_request(2, '_oversized', {}));
+    final events = peer.streams[null]!;
+    events.write('data: {"jsonrpc":"2.0",\ndata: "method":"${'x' * 45}"}\n\n');
+    await events.flush();
     await expectLater(
       incoming.moveNext().timeout(_timeout),
       throwsA(isA<AcpMessageTooLargeException>()),
@@ -346,6 +344,77 @@ void main() {
     await pending.timeout(_timeout);
     await peer.deleted.future.timeout(_timeout);
   });
+
+  test(
+    'closing aborts an in-flight HTTP write before DELETE completes',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final postStarted = Completer<void>();
+      final deleteStarted = Completer<void>();
+      final releasePost = Completer<void>();
+      final releaseDelete = Completer<void>();
+      final peer = _HttpPeer(
+        server,
+        (_, _, _) async {
+          postStarted.complete();
+          await releasePost.future;
+        },
+        onDelete: () async {
+          deleteStarted.complete();
+          await releaseDelete.future;
+        },
+      );
+      final stream = createHttpStream(peer.url.toString());
+      addTearDown(stream.writable.close);
+      final incoming = StreamIterator(stream.readable);
+      addTearDown(incoming.cancel);
+      await stream.send(_request(1, 'initialize', {})).timeout(_timeout);
+      expect(await incoming.moveNext().timeout(_timeout), isTrue);
+
+      final failed = expectLater(
+        stream.send(_request(2, '_held', {})),
+        throwsA(anyOf(isA<IOException>(), isA<StateError>())),
+      );
+      Future<void>? closing;
+      try {
+        await postStarted.future.timeout(_timeout);
+        closing = incoming.cancel();
+        await deleteStarted.future.timeout(_timeout);
+        await failed.timeout(_timeout);
+        await expectLater(
+          stream.send(_request(3, '_after_close', {})),
+          throwsStateError,
+        );
+      } finally {
+        releasePost.complete();
+        releaseDelete.complete();
+        await closing?.timeout(_timeout);
+      }
+    },
+  );
+
+  test(
+    'closing the HTTP sink drains queued writes and rejects new sends',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final peer = _HttpPeer(server, (_, _, _) {});
+      final stream = createHttpStream(peer.url.toString());
+      final incoming = StreamIterator(stream.readable);
+      addTearDown(incoming.cancel);
+      stream.writable.add(_request(1, 'initialize', {}));
+      final closing = stream.writable.close();
+      await expectLater(
+        stream.send(_request(2, '_late', {})),
+        throwsStateError,
+      );
+      expect(await incoming.moveNext().timeout(_timeout), isTrue);
+      expect(incoming.current['id'], 1);
+      await closing.timeout(_timeout);
+      await peer.deleted.future.timeout(_timeout);
+    },
+  );
 
   test(
     'HTTP server rejects both declared and streamed oversized bodies',

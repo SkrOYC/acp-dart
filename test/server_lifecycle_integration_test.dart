@@ -13,11 +13,12 @@ const _initialize = {
   'params': {'protocolVersion': 1},
 };
 
-Future<AcpHttpServer> _serve(AgentApp app) async {
+Future<AcpHttpServer> _serve(AgentApp app, {bool useFactory = false}) async {
   final server = await AcpHttpServer.bind(
     InternetAddress.loopbackIPv4,
     0,
-    agent: app,
+    agent: useFactory ? null : app,
+    createAgent: useFactory ? () => app : null,
   );
   addTearDown(server.close);
   return server;
@@ -96,7 +97,7 @@ class _Startup {
     });
   }
 
-  final app = agent();
+  final app = _CountingAgent();
   final initializing = Completer<void>();
   final allowInitialize = Completer<void>();
   final started = Completer<AppContext>();
@@ -104,8 +105,34 @@ class _Startup {
 
   Future<void> releaseHandshake() async {
     await initializing.future.timeout(_timeout);
+    expect(app.connectCalls, 1);
     expect(started.isCompleted, isFalse);
     allowInitialize.complete();
+  }
+}
+
+class _CountingAgent extends AgentApp {
+  int connectCalls = 0;
+
+  @override
+  AppContext connect(AcpStream stream) {
+    connectCalls++;
+    return super.connect(stream);
+  }
+}
+
+class _HandshakeAgent extends AgentApp {
+  _HandshakeAgent(this._duringInitialize);
+
+  final FutureOr<void> Function(AppContext, AcpStream) _duringInitialize;
+
+  @override
+  AppContext connect(AcpStream stream) {
+    onRequest('initialize', (_, context) async {
+      await _duringInitialize(context, stream);
+      return {'protocolVersion': 1};
+    });
+    return super.connect(stream);
   }
 }
 
@@ -165,7 +192,7 @@ void main() {
 
   test('WebSocket initialize reply precedes onConnect traffic', () async {
     final startup = _Startup();
-    final server = await _serve(startup.app);
+    final server = await _serve(startup.app, useFactory: true);
     final socket = await WebSocket.connect(_uri(server, 'ws').toString());
     addTearDown(socket.close);
     final messages = StreamIterator(
@@ -191,6 +218,82 @@ void main() {
     expect(await messages.moveNext().timeout(_timeout), isFalse);
     expect(socket.closeCode, WebSocketStatus.goingAway);
   });
+
+  final initializeFailures =
+      <String, FutureOr<void> Function(AppContext, AcpStream)>{
+        'a notification before the reply': (context, _) =>
+            context.notify('_too_early'),
+        'an awaited request before the reply': (context, _) async {
+          await context.request<Object?>('_too_early');
+        },
+        'an unmatched reply': (_, stream) {
+          stream.writable.add({
+            'jsonrpc': '2.0',
+            'id': 2,
+            'result': {'protocolVersion': 1},
+          });
+        },
+        'app closure before replying': (context, _) => context.close(),
+        'app closure after queuing a reply': (context, stream) async {
+          final write = stream.send({
+            'jsonrpc': '2.0',
+            'id': context.requestId,
+            'result': {'protocolVersion': 1},
+          });
+          context.close();
+          await write;
+        },
+      };
+  for (final failure in initializeFailures.entries) {
+    for (final webSocket in [false, true]) {
+      final transport = webSocket ? 'WebSocket' : 'HTTP';
+      test(
+        '$transport initialize fails promptly with ${failure.key}',
+        () async {
+          var starts = 0;
+          final app = _HandshakeAgent(failure.value).onConnect((_) {
+            starts++;
+          });
+          final server = await _serve(app);
+          Map<String, dynamic> failureReply;
+          if (webSocket) {
+            final socket = await WebSocket.connect(
+              _uri(server, 'ws').toString(),
+            );
+            addTearDown(socket.close);
+            final messages = StreamIterator(socket);
+            addTearDown(messages.cancel);
+            socket.add(jsonEncode(_initialize));
+            expect(await messages.moveNext().timeout(_timeout), isTrue);
+            failureReply =
+                jsonDecode(messages.current as String) as Map<String, dynamic>;
+            expect(await messages.moveNext().timeout(_timeout), isFalse);
+            expect(socket.closeCode, WebSocketStatus.internalServerError);
+          } else {
+            final peer = _HttpPeer(server);
+            final response = await peer.request('POST', message: _initialize);
+            expect(response.statusCode, HttpStatus.internalServerError);
+            expect(response.headers.value('Acp-Connection-Id'), isNull);
+            final body = await utf8.decoder
+                .bind(response)
+                .join()
+                .timeout(_timeout);
+            failureReply = jsonDecode(body) as Map<String, dynamic>;
+          }
+          expect(failureReply, {
+            'jsonrpc': '2.0',
+            'id': 1,
+            'error': {
+              'code': -32603,
+              'message': 'Initialize failed',
+              'data': 'Expected initialize response from agent',
+            },
+          });
+          expect(starts, 0);
+        },
+      );
+    }
+  }
 
   for (final closeByDelete in [true, false]) {
     test(

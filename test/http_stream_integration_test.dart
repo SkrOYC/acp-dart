@@ -325,12 +325,14 @@ void main() {
   );
 
   test('HTTP transport preserves reserved SSE and delete headers', () async {
+    const timeout = Duration(seconds: 3);
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
     final observed = <String, Map<String, String?>>{};
     final getSeen = Completer<void>();
     final deleteSeen = Completer<void>();
-    HttpResponse? events;
     server.listen((request) async {
+      request.response.done.ignore();
       observed[request.method] = {
         'accept': request.headers.value(HttpHeaders.acceptHeader),
         'content-type': request.headers.value(HttpHeaders.contentTypeHeader),
@@ -351,7 +353,6 @@ void main() {
           'text',
           'event-stream',
         );
-        events = request.response;
         request.response.write(': ready\n\n');
         await request.response.flush();
         getSeen.complete();
@@ -378,17 +379,15 @@ void main() {
       'method': 'initialize',
       'params': {},
     });
-    await incoming.moveNext();
-    await getSeen.future.timeout(const Duration(seconds: 2));
-    await stream.writable.close();
-    await deleteSeen.future.timeout(const Duration(seconds: 2));
+    expect(await incoming.moveNext().timeout(timeout), isTrue);
+    await getSeen.future.timeout(timeout);
+    await stream.writable.close().timeout(timeout);
+    await deleteSeen.future.timeout(timeout);
     expect(observed['GET']!['accept'], 'text/event-stream');
     expect(observed['POST']!['content-type'], 'application/json');
     expect(observed['GET']!['connection'], 'actual');
     expect(observed['GET']!['session'], isNull);
     expect(observed['DELETE']!['connection'], 'actual');
-    await incoming.cancel();
-    await events?.close();
-    await server.close(force: true);
+    await incoming.cancel().timeout(timeout);
   });
 }
