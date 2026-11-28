@@ -252,7 +252,6 @@ class AgentApp {
   }
 
   AppContext connect(AcpStream stream) {
-    final transportConnect = _transportConnect;
     final initialize = agentMethods['initialize']!;
     var initialized = false;
     late final AppContext context;
@@ -284,16 +283,26 @@ class AgentApp {
       return handler(params, handlerContext);
     }
 
-    connection = Connection(
-      (method, params) => dispatch(method, params, null),
-      (method, params) async {
-        final handler = _notifications[method];
-        if (handler != null) await handler(params, context);
-      },
-      stream,
-      requestContextHandler: (method, params, requestContext) =>
-          dispatch(method, params, requestContext),
-    );
+    Future<void>? initializeWritten;
+    final previous = _receiveInitializeGate;
+    // Capture the transport that this connection subscribes to, through stream wrappers.
+    _receiveInitializeGate = (gate) {
+      initializeWritten = gate;
+    };
+    try {
+      connection = Connection(
+        (method, params) => dispatch(method, params, null),
+        (method, params) async {
+          final handler = _notifications[method];
+          if (handler != null) await handler(params, context);
+        },
+        stream,
+        requestContextHandler: (method, params, requestContext) =>
+            dispatch(method, params, requestContext),
+      );
+    } finally {
+      _receiveInitializeGate = previous;
+    }
     context = AppContext._(connection);
     _observeReady(
       context,
@@ -301,7 +310,10 @@ class AgentApp {
         _connectHandlers,
         context,
         connection,
-        startWhen: transportConnect?.startWhen(context),
+        startWhen:
+            initializeWritten ??
+            _initializeGateBySink[stream.writable] ??
+            _initializeGateForSender(stream),
       ),
     );
     return context;
@@ -311,40 +323,34 @@ class AgentApp {
       _runWhileConnected(connect(stream), operation);
 }
 
-class _TransportConnect {
-  _TransportConnect(this.initializeWritten) {
-    connection.future.ignore();
-  }
+void Function(Future<void>)? _receiveInitializeGate;
+final _initializeGateBySink = Expando<Future<void>>();
+(AcpStream, Future<void>)? _connectingTransport;
 
-  final Future<void> initializeWritten;
-  final connection = Completer<AppContext>();
-
-  Future<void> startWhen(AppContext context) async {
-    if (identical(await connection.future, context)) await initializeWritten;
-  }
+void agentTransportListened(Future<void> initializeWritten) {
+  _receiveInitializeGate?.call(initializeWritten);
 }
-
-_TransportConnect? _transportConnect;
 
 AppContext connectAgentTransport(
   AgentApp app,
   AcpStream stream,
   Future<void> initializeWritten,
 ) {
-  // The synchronous override can wrap the stream or delegate to another app.
-  // Only the context it returns needs to await the transport handshake.
-  final previous = _transportConnect;
-  final invocation = _transportConnect = _TransportConnect(initializeWritten);
+  _initializeGateBySink[stream.writable] = initializeWritten;
+  final previous = _connectingTransport;
+  _connectingTransport = (stream, initializeWritten);
   try {
-    final context = app.connect(stream);
-    invocation.connection.complete(context);
-    return context;
-  } catch (error, stackTrace) {
-    invocation.connection.completeError(error, stackTrace);
-    rethrow;
+    return app.connect(stream);
   } finally {
-    _transportConnect = previous;
+    _connectingTransport = previous;
   }
+}
+
+Future<void>? _initializeGateForSender(AcpStream stream) {
+  final transport = _connectingTransport;
+  if (transport == null) return null;
+  final (source, initializeWritten) = transport;
+  return forwardsAcpSend(stream, source) ? initializeWritten : null;
 }
 
 /// Client-side app with request and notification handlers.

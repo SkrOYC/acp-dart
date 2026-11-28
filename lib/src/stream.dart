@@ -26,6 +26,10 @@ class AcpStream {
   }
 }
 
+// Tear-offs from the same receiver and method compare equal.
+bool forwardsAcpSend(AcpStream stream, AcpStream transport) =>
+    stream._send == transport.send;
+
 /// Creates an ACP stream over newline-delimited JSON byte streams.
 ///
 /// [maxMessageBytes] bounds an incoming line and fails the stream when exceeded.

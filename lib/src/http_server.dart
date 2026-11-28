@@ -374,6 +374,8 @@ class AcpHttpServer {
 
     try {
       socket = await response.detachSocket();
+      // The write and close futures already report errors from the socket sink.
+      socket.done.ignore();
       receiver = connection.attachSseSocket(socket);
       if (receiver == null) {
         await _finishChunks(socket).timeout(_limits.maxOutputStall);
@@ -542,6 +544,7 @@ class _ExpectedInitializeResponse implements Exception {
 class _HttpConnection {
   _HttpConnection(this.id, this._limits, this._unregister) {
     _initialResponse.future.ignore();
+    _initializeWritten.future.ignore();
     _outgoing.stream.listen(
       (message) => unawaited(
         _send(message).catchError((Object error) async {
@@ -555,7 +558,9 @@ class _HttpConnection {
   final String id;
   final AcpHttpServerLimits _limits;
   final void Function() _unregister;
-  final inbound = StreamController<Map<String, dynamic>>();
+  late final inbound = StreamController<Map<String, dynamic>>(
+    onListen: () => agentTransportListened(_initializeWritten.future),
+  );
   final _outgoing = StreamController<Map<String, dynamic>>();
   final connectionQueue = _MessageQueue();
   final _sessionQueues = <String, _MessageQueue>{};
@@ -767,7 +772,9 @@ class _HttpConnection {
     _closed = true;
     _unregister();
     _app?.close();
-    if (!_initializeWritten.isCompleted) _initializeWritten.complete();
+    if (!_initializeWritten.isCompleted) {
+      _initializeWritten.completeError(const _ExpectedInitializeResponse());
+    }
     _signalOutputChange();
     if (!_initialResponse.isCompleted) {
       _initialResponse.completeError(const _ExpectedInitializeResponse());
