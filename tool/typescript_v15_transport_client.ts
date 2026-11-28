@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 import {
   loadPeerSdk,
   type ParamsContext,
@@ -463,4 +465,3 @@ if (
 }
 
 process.stdout.write(`${JSON.stringify(summary)}\n`);
-import assert from "node:assert/strict";
