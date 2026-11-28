@@ -360,7 +360,8 @@ class AcpHttpServer {
     response.statusCode = 200;
     response.headers.set(HttpHeaders.contentTypeHeader, 'text/event-stream');
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
-    response.headers.set(HttpHeaders.connectionHeader, 'keep-alive');
+    // The detached socket closes after the terminal chunk.
+    response.persistentConnection = false;
     response.contentLength = -1;
     Socket? socket;
     _SseReceiver? receiver;
