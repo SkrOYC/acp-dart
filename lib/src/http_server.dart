@@ -13,6 +13,7 @@ const _connectionHeader = 'Acp-Connection-Id';
 const _sessionHeader = 'Acp-Session-Id';
 
 typedef AcpAgentFactory = Agent Function(AgentSideConnection connection);
+typedef _ConnectAgent = AppContext? Function(AcpStream, Future<void>);
 
 /// Limits for an [AcpHttpServer].
 class AcpHttpServerLimits {
@@ -67,10 +68,11 @@ class AcpHttpServer {
   }
 
   final HttpServer _server;
-  final void Function(AcpStream) _connectAgent;
+  final _ConnectAgent _connectAgent;
   final AcpHttpServerLimits _limits;
   final Map<String, _HttpConnection> _connections = {};
   final math.Random _connectionIds = math.Random.secure();
+  Future<void>? _closing;
 
   InternetAddress get address => _server.address;
   int get port => _server.port;
@@ -95,22 +97,25 @@ class AcpHttpServer {
     }
     limits._validate();
     final server = await HttpServer.bind(address, port);
-    return AcpHttpServer._(server, (stream) {
+    return AcpHttpServer._(server, (stream, initializeWritten) {
       if (agentFactory != null) {
         AgentSideConnection(agentFactory, stream);
-      } else {
-        (agent ?? createAgent!()).connect(stream);
+        return null;
       }
+      return connectAgentTransport(
+        agent ?? createAgent!(),
+        stream,
+        initializeWritten,
+      );
     }, limits);
   }
 
-  Future<void> close() async {
-    final connections = _connections.values.toList();
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
     await _server.close(force: true);
-    for (final connection in connections) {
-      await connection.close();
-    }
-    _connections.clear();
+    final connections = _connections.values.toList();
+    await Future.wait(connections.map((connection) => connection.close()));
   }
 
   Future<void> _handle(HttpRequest request) async {
@@ -190,7 +195,7 @@ class AcpHttpServer {
       return;
     }
     final connection = _connections[connectionId];
-    if (connection == null) {
+    if (connection == null || connection.isClosed) {
       await _text(request.response, 404, 'Unknown Acp-Connection-Id');
       return;
     }
@@ -238,7 +243,10 @@ class AcpHttpServer {
           ? null
           : sessionId;
     }
-    connection.inbound.add(message);
+    if (!connection.forward(message)) {
+      await _text(request.response, 404, 'Unknown Acp-Connection-Id');
+      return;
+    }
     request.response.statusCode = 202;
     await request.response.close();
   }
@@ -275,6 +283,11 @@ class AcpHttpServer {
       request.response.headers.set(_connectionHeader, connection.id);
       request.response.write(jsonEncode(response));
       await request.response.close();
+      if (response.containsKey('result')) {
+        connection.startConnectHandlers();
+      } else if (connection.hasApp) {
+        await connection.close();
+      }
     } catch (error) {
       final activeConnection = connection;
       if (activeConnection != null) {
@@ -302,6 +315,7 @@ class AcpHttpServer {
       value is! String || value.length <= _limits.maxIdLength;
 
   _HttpConnection _newConnection() {
+    if (_closing != null) throw StateError('ACP server is closing');
     final id = _newConnectionId();
     final connection = _HttpConnection(
       id,
@@ -330,7 +344,7 @@ class AcpHttpServer {
       return;
     }
     final connection = _connections[id];
-    if (connection == null) {
+    if (connection == null || connection.isClosed) {
       await _text(request.response, 404, 'Unknown Acp-Connection-Id');
       return;
     }
@@ -358,6 +372,7 @@ class AcpHttpServer {
     response.headers.set(HttpHeaders.connectionHeader, 'keep-alive');
     response.contentLength = -1;
     Socket? socket;
+    _SseReceiver? receiver;
     StreamSubscription<List<int>>? clientSubscription;
     void Function()? cancelPendingTake;
     var clientClosed = false;
@@ -368,7 +383,11 @@ class AcpHttpServer {
 
     try {
       socket = await response.detachSocket();
-      if (!connection.attachSseSocket(socket)) return;
+      receiver = connection.attachSseSocket(socket);
+      if (receiver == null) {
+        await _finishChunks(socket).timeout(_limits.maxOutputStall);
+        return;
+      }
       clientSubscription = socket.listen(
         (_) {},
         onDone: clientDisconnected,
@@ -395,16 +414,20 @@ class AcpHttpServer {
           connection.releaseOutput(message);
         }
       }
+      if (!clientClosed) {
+        await _finishChunks(socket).timeout(_limits.maxOutputStall);
+      }
     } on TimeoutException {
-      await connection.close();
+      unawaited(connection.close());
     } on IOException {
       // Client disconnected.
     } finally {
       connection.releaseQueue(sessionId, queue);
-      if (socket != null) {
-        connection.detachSseSocket(socket);
+      try {
         await clientSubscription?.cancel();
-        socket.destroy();
+      } finally {
+        socket?.destroy();
+        if (receiver != null) connection.detachSseSocket(receiver);
       }
     }
   }
@@ -436,8 +459,8 @@ class AcpHttpServer {
     if (id == null) {
       await _text(request.response, 400, 'Missing Acp-Connection-Id');
     } else {
-      final connection = _connections.remove(id);
-      if (connection == null) {
+      final connection = _connections[id];
+      if (connection == null || connection.isClosed) {
         await _text(request.response, 404, 'Unknown Acp-Connection-Id');
       } else {
         await connection.close();
@@ -470,6 +493,12 @@ Future<void> _writeChunk(Socket socket, String value) async {
   socket.add(bytes);
   socket.add(utf8.encode('\r\n'));
   await socket.flush();
+}
+
+Future<void> _finishChunks(Socket socket) async {
+  socket.add(ascii.encode('0\r\n\r\n'));
+  await socket.flush();
+  await socket.close();
 }
 
 class _ClientDisconnected implements Exception {
@@ -524,11 +553,13 @@ class _HttpConnection {
   final _outgoing = StreamController<Map<String, dynamic>>();
   final connectionQueue = _MessageQueue();
   final _sessionQueues = <String, _MessageQueue>{};
-  final _sseSockets = <Socket>{};
+  final _sseReceivers = <_SseReceiver>{};
   final responseRoutes = <Object?, String?>{};
   final clientRequestRoutes = <Object?, String?>{};
   final initialResponse = Completer<Map<String, dynamic>>();
+  final _initializeWritten = Completer<void>();
   Object? _initialId;
+  AppContext? _app;
   WebSocket? _webSocket;
   Future<void> _webSocketChain = Future.value();
   Future<void> _webSocketWrites = Future.value();
@@ -540,17 +571,35 @@ class _HttpConnection {
   bool _started = false;
   Future<void>? _closing;
 
+  bool get hasApp => _app != null;
+
+  bool get isClosed => _closed || (_app?.isClosed ?? false);
+
   void expectInitial(Object? id) => _initialId = id;
 
-  void start(void Function(AcpStream) connect) {
-    connect(
+  void start(_ConnectAgent connect) {
+    final app = _app = connect(
       AcpStream(
         readable: inbound.stream,
         writable: _outgoing.sink,
         send: _send,
       ),
+      _initializeWritten.future,
     );
     _started = true;
+    if (app != null) unawaited(app.closed.then((_) => close()));
+  }
+
+  void startConnectHandlers() {
+    if (!isClosed && !_initializeWritten.isCompleted) {
+      _initializeWritten.complete();
+    }
+  }
+
+  bool forward(Map<String, dynamic> message) {
+    if (isClosed) return false;
+    inbound.add(message);
+    return true;
   }
 
   _MessageQueue sessionQueue(String id) =>
@@ -571,13 +620,17 @@ class _HttpConnection {
           .length <=
       _limits.maxBufferedSessionStreams;
 
-  bool attachSseSocket(Socket socket) {
-    if (_closed) return false;
-    _sseSockets.add(socket);
-    return true;
+  _SseReceiver? attachSseSocket(Socket socket) {
+    if (isClosed) return null;
+    final receiver = _SseReceiver(socket);
+    _sseReceivers.add(receiver);
+    return receiver;
   }
 
-  void detachSseSocket(Socket socket) => _sseSockets.remove(socket);
+  void detachSseSocket(_SseReceiver receiver) {
+    _sseReceivers.remove(receiver);
+    receiver.finished.complete();
+  }
 
   Future<void> waitForOutputCapacity([int nextBytes = 1]) async {
     while (!_closed &&
@@ -662,6 +715,8 @@ class _HttpConnection {
   Future<void> _close(int code, String reason) async {
     _closed = true;
     _unregister();
+    _app?.close();
+    if (!_initializeWritten.isCompleted) _initializeWritten.complete();
     _signalOutputChange();
     if (!initialResponse.isCompleted) {
       initialResponse.completeError(StateError('ACP connection closed'));
@@ -673,10 +728,7 @@ class _HttpConnection {
     _sessionQueues.clear();
     responseRoutes.clear();
     clientRequestRoutes.clear();
-    for (final socket in _sseSockets) {
-      socket.destroy();
-    }
-    _sseSockets.clear();
+    final sseFinished = _finishSseReceivers();
 
     final inboundClose = inbound.close();
     if (_started) {
@@ -691,6 +743,21 @@ class _HttpConnection {
         await socket.close(code, reason).timeout(_limits.maxOutputStall);
       } on Object {
         // The socket may already be disconnected or unable to flush.
+      }
+    }
+    await sseFinished;
+  }
+
+  Future<void> _finishSseReceivers() async {
+    final receivers = _sseReceivers.toList();
+    if (receivers.isEmpty) return;
+    try {
+      await Future.wait(
+        receivers.map((receiver) => receiver.finished.future),
+      ).timeout(_limits.maxOutputStall);
+    } on TimeoutException {
+      for (final receiver in _sseReceivers) {
+        receiver.socket.destroy();
       }
     }
   }
@@ -797,10 +864,12 @@ class _HttpConnection {
       final response = await initialResponse.future.timeout(
         const Duration(seconds: 30),
       );
-      _webSocketInitialized = true;
       await _sendWebSocketText(jsonEncode(response));
       if (response.containsKey('error')) {
         await close(WebSocketStatus.internalServerError, 'Initialize failed');
+      } else {
+        _webSocketInitialized = true;
+        startConnectHandlers();
       }
       return;
     }
@@ -816,8 +885,15 @@ class _HttpConnection {
       );
       return;
     }
-    inbound.add(decoded);
+    forward(decoded);
   }
+}
+
+class _SseReceiver {
+  final Socket socket;
+  final finished = Completer<void>();
+
+  _SseReceiver(this.socket);
 }
 
 class _BufferedMessage {

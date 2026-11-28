@@ -62,7 +62,7 @@ Incoming NDJSON lines, HTTP client messages, and WebSocket client messages have 
 
 `AcpHttpServerLimits` configures the server's request sizes and per-connection buffering. The default HTTP `POST` body limit is 16 MiB. The default backpressure threshold for queued HTTP output is 64 MiB per connection. Await `notify` and other app sends to let the server pause the producer. Request-scoped HTTP `POST` failures, session SSE conflicts, and session SSE end-of-stream errors reject affected requests. Other sessions on the same connection can continue.
 
-The HTTP client opens a child session SSE stream when it receives a parent `subagent_update` announcement.
+The Dart HTTP client opens a child session SSE stream when it receives a parent `subagent_update` announcement. TypeScript SDK v2.12.0 opens session SSE streams from response session IDs, so its HTTP client can miss child-scoped updates after an announcement. Use stdio or WebSocket to receive those updates with that TypeScript version. [TypeScript HTTP session subscription](https://github.com/agentclientprotocol/typescript-sdk/blob/v2.12.0/src/transports/http-stream.ts#L504-L516)
 
 Use `AcpCookieStore` to share affinity cookies across client transports. `MemoryAcpCookieStore` stores cookies in memory. The Dart VM WebSocket adapter can send stored cookies. Only HTTP responses supply cookies to the store.
 

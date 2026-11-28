@@ -22,11 +22,18 @@ Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.
 - Isolate request-scoped HTTP `POST` failures, session SSE conflicts, and session SSE end-of-stream errors so other sessions can continue.
 - Subscribe to a child session's SSE stream when the HTTP client receives a `subagent_update` announcement.
 
+### Fixed
+
+- Run app-backed server connect handlers after the initialize reply. Close the network connection when the app closes its connection.
+- End active SSE responses cleanly during normal server teardown.
+- Reject awaited HTTP transport writes on fatal errors and after closure. Strip a UTF-8 byte order mark only at the start of an SSE stream.
+
 ### Compatibility
 
 - The wire protocol version is `1`. Existing Dart connection classes, the `agentFactory` server option, and the earlier experimental v1 bindings remain available.
 - If you implement or override `Connection.sendRequestWithCancellation`, add the optional `stopWaitingOnCancel` named parameter to your implementation.
 - If you implement `AcpStream`, add `send` to support awaited writes. The `AcpStream` constructor uses the writable sink by default.
+- Use stdio or WebSocket for child-scoped updates to TypeScript SDK v2.12.0 clients. Its HTTP client opens child SSE streams from response session IDs.
 
 ## 0.5.0
 

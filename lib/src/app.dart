@@ -251,7 +251,12 @@ class AgentApp {
     return this;
   }
 
-  AppContext connect(AcpStream stream) {
+  AppContext connect(AcpStream stream) => _connect(stream);
+
+  AppContext _connect(
+    AcpStream stream, {
+    Future<void>? startConnectHandlersWhen,
+  }) {
     final initialize = agentMethods['initialize']!;
     var initialized = false;
     late final AppContext context;
@@ -296,7 +301,12 @@ class AgentApp {
     context = AppContext._(connection);
     _observeReady(
       context,
-      _runConnectHandlers(_connectHandlers, context, connection),
+      _runConnectHandlers(
+        _connectHandlers,
+        context,
+        connection,
+        startWhen: startConnectHandlersWhen,
+      ),
     );
     return context;
   }
@@ -304,6 +314,12 @@ class AgentApp {
   Future<T> connectWith<T>(AcpStream stream, AppOperation<T> operation) async =>
       _runWhileConnected(connect(stream), operation);
 }
+
+AppContext connectAgentTransport(
+  AgentApp app,
+  AcpStream stream,
+  Future<void> initializeWritten,
+) => app._connect(stream, startConnectHandlersWhen: initializeWritten);
 
 /// Client-side app with request and notification handlers.
 class ClientApp {
@@ -566,9 +582,14 @@ Future<T> _runWhileConnected<T>(
 Future<void> _runConnectHandlers(
   List<AppConnectHandler> handlers,
   AppContext context,
-  Connection connection,
-) async {
+  Connection connection, {
+  Future<void>? startWhen,
+}) async {
   try {
+    if (startWhen != null) {
+      await Future.any([startWhen, context.closed]);
+      if (context.isClosed) throw context.closeReason!;
+    }
     for (final handler in handlers) {
       await handler(context);
     }

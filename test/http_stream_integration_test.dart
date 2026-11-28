@@ -228,9 +228,10 @@ void main() {
   });
 
   test(
-    'HTTP stream skips batches and parses SSE with CR line endings',
+    'HTTP SSE accepts one stream BOM and rejects a BOM in event data',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
       server.listen((request) async {
         if (request.method == 'POST') {
           final message =
@@ -247,11 +248,15 @@ void main() {
             'event-stream',
           );
           request.response.add(
-            utf8.encode('\ufeffdata: [{"jsonrpc":"2.0","id":1}]\r\r'),
+            utf8.encode('\ufeffdata: {"jsonrpc":"2.0","method":"first"}\r\r'),
           );
+          request.response.write('data: [{"jsonrpc":"2.0","id":1}]\r\r');
           await request.response.flush();
           request.response.add(
-            utf8.encode('\ufeffdata: {"method":"ignore-bom"}\r\r'),
+            utf8.encode(
+              '\ufeffdata: {"method":"ignore-line-bom"}\r\r'
+              'data: \ufeff{"jsonrpc":"2.0","method":"ignore-event-bom"}\r\r',
+            ),
           );
           request.response.write('data: {"jsonrpc":"2.0",\r');
           await request.response.flush();
@@ -262,7 +267,9 @@ void main() {
       final stream = createHttpStream(
         'http://${server.address.address}:${server.port}/acp',
       );
+      addTearDown(stream.writable.close);
       final incoming = StreamIterator(stream.readable);
+      addTearDown(incoming.cancel);
       stream.writable.add({
         'jsonrpc': '2.0',
         'id': 1,
@@ -271,10 +278,49 @@ void main() {
       });
       expect(await incoming.moveNext(), isTrue);
       expect(await incoming.moveNext(), isTrue);
+      expect(incoming.current, {'jsonrpc': '2.0', 'method': 'first'});
+      expect(await incoming.moveNext(), isTrue);
       expect(incoming.current, {'jsonrpc': '2.0', 'method': 'ready'});
-      await incoming.cancel();
-      await stream.writable.close();
-      await server.close(force: true);
+    },
+  );
+
+  test(
+    'awaited HTTP writes reject on fatal failure and after closure',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var posts = 0;
+      server.listen((request) async {
+        await request.drain<void>();
+        posts++;
+        request.response.statusCode = HttpStatus.internalServerError;
+        await request.response.close();
+      });
+      final stream = createHttpStream(
+        'http://${server.address.address}:${server.port}/acp',
+      );
+      addTearDown(stream.writable.close);
+      final incoming = StreamIterator(stream.readable);
+      addTearDown(incoming.cancel);
+      final initialize = {
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'initialize',
+        'params': <String, dynamic>{},
+      };
+      final httpFailure = isA<HttpException>().having(
+        (error) => error.message,
+        'message',
+        contains('ACP initialize failed: 500'),
+      );
+      final readFailure = expectLater(
+        incoming.moveNext(),
+        throwsA(httpFailure),
+      );
+      await expectLater(stream.send(initialize), throwsA(httpFailure));
+      await readFailure;
+      await expectLater(stream.send(initialize), throwsStateError);
+      expect(posts, 1);
     },
   );
 
