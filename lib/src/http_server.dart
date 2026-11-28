@@ -13,7 +13,7 @@ const _connectionHeader = 'Acp-Connection-Id';
 const _sessionHeader = 'Acp-Session-Id';
 
 typedef AcpAgentFactory = Agent Function(AgentSideConnection connection);
-typedef _ConnectAgent = AppContext? Function(AcpStream, Future<void>);
+typedef _ConnectAgent = AppContext? Function(AcpStream);
 
 /// Limits for an [AcpHttpServer].
 class AcpHttpServerLimits {
@@ -97,16 +97,12 @@ class AcpHttpServer {
     }
     limits._validate();
     final server = await HttpServer.bind(address, port);
-    return AcpHttpServer._(server, (stream, initializeWritten) {
+    return AcpHttpServer._(server, (stream) {
       if (agentFactory != null) {
         AgentSideConnection(agentFactory, stream);
         return null;
       }
-      return connectAgentTransport(
-        agent ?? createAgent!(),
-        stream,
-        initializeWritten,
-      );
+      return (agent ?? createAgent!()).connect(stream);
     }, limits);
   }
 
@@ -271,21 +267,22 @@ class AcpHttpServer {
       connection = _newConnection();
       connection.expectInitial(id);
       connection.start(_connectAgent);
-      connection.inbound.add(message);
+      connection.forward(message);
       final response = await Future.any([
-        connection.initialResponse.future,
+        connection.receiveInitializeResponse(),
         request.response.done.then<Map<String, dynamic>>(
           (_) => throw const _ClientDisconnected(),
         ),
-      ]).timeout(const Duration(seconds: 30));
+      ]);
+      connection.requireAgentForInitialize();
       request.response.statusCode = 200;
       request.response.headers.contentType = ContentType.json;
       request.response.headers.set(_connectionHeader, connection.id);
       request.response.write(jsonEncode(response));
       await request.response.close();
-      if (response.containsKey('result')) {
-        connection.startConnectHandlers();
-      } else if (connection.hasApp) {
+      if (response.containsKey('result') || !connection.hasApp) {
+        await connection.finishInitialize();
+      } else {
         await connection.close();
       }
     } catch (error) {
@@ -296,17 +293,7 @@ class AcpHttpServer {
       if (error is _ClientDisconnected) return;
       request.response.statusCode = 500;
       request.response.headers.contentType = ContentType.json;
-      request.response.write(
-        jsonEncode({
-          'jsonrpc': '2.0',
-          'id': id,
-          'error': {
-            'code': -32603,
-            'message': 'Initialize failed',
-            'data': '$error',
-          },
-        }),
-      );
+      request.response.write(jsonEncode(_initializeFailure(id, error)));
       await request.response.close();
     }
   }
@@ -535,14 +522,29 @@ Map<String, dynamic> _protocolError(int code, String message) => {
   'error': {'code': code, 'message': message},
 };
 
+Map<String, dynamic> _initializeFailure(Object? id, Object error) => {
+  'jsonrpc': '2.0',
+  'id': id,
+  'error': {'code': -32603, 'message': 'Initialize failed', 'data': '$error'},
+};
+
+class _ExpectedInitializeResponse implements Exception {
+  const _ExpectedInitializeResponse();
+
+  @override
+  String toString() => 'Expected initialize response from agent';
+}
+
 class _HttpConnection {
   _HttpConnection(this.id, this._limits, this._unregister) {
-    unawaited(
-      initialResponse.future.then<void>((_) {}, onError: (Object _) {}),
-    );
+    _initialResponse.future.ignore();
     _outgoing.stream.listen(
-      (message) => unawaited(_send(message).catchError((Object _) => close())),
-      onDone: () => unawaited(close()),
+      (message) => unawaited(
+        _send(message).catchError((Object error) async {
+          if (error is! _ExpectedInitializeResponse) await close();
+        }),
+      ),
+      onDone: _handleAgentClosed,
     );
   }
 
@@ -556,7 +558,7 @@ class _HttpConnection {
   final _sseReceivers = <_SseReceiver>{};
   final responseRoutes = <Object?, String?>{};
   final clientRequestRoutes = <Object?, String?>{};
-  final initialResponse = Completer<Map<String, dynamic>>();
+  final _initialResponse = Completer<Map<String, dynamic>>();
   final _initializeWritten = Completer<void>();
   Object? _initialId;
   AppContext? _app;
@@ -568,30 +570,52 @@ class _HttpConnection {
   Completer<void>? _outputChanged;
   bool _webSocketInitialized = false;
   bool _closed = false;
-  bool _started = false;
+  bool _agentClosed = false;
   Future<void>? _closing;
 
   bool get hasApp => _app != null;
 
-  bool get isClosed => _closed || (_app?.isClosed ?? false);
+  bool get isClosed => _closed || _agentClosed || (_app?.isClosed ?? false);
 
   void expectInitial(Object? id) => _initialId = id;
 
   void start(_ConnectAgent connect) {
     final app = _app = connect(
-      AcpStream(
+      InitializingAcpStream(
         readable: inbound.stream,
         writable: _outgoing.sink,
         send: _send,
+        initializeWritten: _initializeWritten.future,
       ),
-      _initializeWritten.future,
     );
-    _started = true;
-    if (app != null) unawaited(app.closed.then((_) => close()));
+    if (app != null) unawaited(app.closed.then((_) => _handleAgentClosed()));
   }
 
-  void startConnectHandlers() {
-    if (!isClosed && !_initializeWritten.isCompleted) {
+  void _handleAgentClosed() {
+    if (_closed) return;
+    _agentClosed = true;
+    if (_initialId == null) {
+      unawaited(close());
+    } else if (!_initialResponse.isCompleted) {
+      _initialResponse.completeError(const _ExpectedInitializeResponse());
+    }
+  }
+
+  void requireAgentForInitialize() {
+    if (isClosed) throw const _ExpectedInitializeResponse();
+  }
+
+  Future<Map<String, dynamic>> receiveInitializeResponse() =>
+      _initialResponse.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => throw const _ExpectedInitializeResponse(),
+      );
+
+  Future<void> finishInitialize() async {
+    _initialId = null;
+    if (isClosed) {
+      await close();
+    } else {
       _initializeWritten.complete();
     }
   }
@@ -660,18 +684,26 @@ class _HttpConnection {
   }
 
   Future<void> _send(Map<String, dynamic> output) async {
-    if (_closed) throw StateError('ACP connection is closed');
+    if (isClosed) throw StateError('ACP connection is closed');
+    if (!_initializeWritten.isCompleted) {
+      if (!_initialResponse.isCompleted) {
+        try {
+          _initialResponse.complete(_decodeInitializeResponse(output));
+          return;
+        } on _ExpectedInitializeResponse catch (error) {
+          _initialResponse.completeError(error);
+          rethrow;
+        }
+      }
+      await _initializeWritten.future;
+      if (isClosed) throw StateError('ACP connection is closed');
+    }
+
     final text = jsonEncode(output);
     final message = jsonDecode(text) as Map<String, dynamic>;
     final requestId = message['id'];
     final isResponse =
         !message.containsKey('method') && message.containsKey('id');
-    if (isResponse && requestId != null && requestId == _initialId) {
-      _initialId = null;
-      initialResponse.complete(message);
-      return;
-    }
-
     final params = message['params'];
     final result = message['result'];
     final session = params is Map ? params['sessionId'] : null;
@@ -683,7 +715,7 @@ class _HttpConnection {
       throw StateError('ACP session or request ID is too long');
     }
     if (_webSocket != null) {
-      if (_webSocketInitialized) await _sendWebSocketText(text);
+      await _sendWebSocketText(text);
       return;
     }
 
@@ -704,6 +736,21 @@ class _HttpConnection {
     }
   }
 
+  Map<String, dynamic> _decodeInitializeResponse(Map<String, dynamic> output) {
+    if (output['jsonrpc'] != '2.0' ||
+        _initialId == null ||
+        output['id'] != _initialId ||
+        output.containsKey('method') ||
+        output.containsKey('result') == output.containsKey('error')) {
+      throw const _ExpectedInitializeResponse();
+    }
+    try {
+      return jsonDecode(jsonEncode(output)) as Map<String, dynamic>;
+    } on JsonUnsupportedObjectError {
+      throw const _ExpectedInitializeResponse();
+    }
+  }
+
   bool _validId(Object? value) =>
       value is! String || value.length <= _limits.maxIdLength;
 
@@ -718,8 +765,8 @@ class _HttpConnection {
     _app?.close();
     if (!_initializeWritten.isCompleted) _initializeWritten.complete();
     _signalOutputChange();
-    if (!initialResponse.isCompleted) {
-      initialResponse.completeError(StateError('ACP connection closed'));
+    if (!_initialResponse.isCompleted) {
+      _initialResponse.completeError(const _ExpectedInitializeResponse());
     }
     connectionQueue.close();
     for (final queue in _sessionQueues.values) {
@@ -730,8 +777,9 @@ class _HttpConnection {
     clientRequestRoutes.clear();
     final sseFinished = _finishSseReceivers();
 
+    final hasInboundListener = inbound.hasListener;
     final inboundClose = inbound.close();
-    if (_started) {
+    if (hasInboundListener) {
       await inboundClose;
     } else {
       unawaited(inboundClose);
@@ -807,17 +855,19 @@ class _HttpConnection {
     );
   }
 
-  Future<void> _sendWebSocketText(String text) {
+  Future<void> _sendWebSocketText(String text, {bool initializeReply = false}) {
     final write = _webSocketWrites.then((_) async {
       final socket = _webSocket;
       if (_closed || socket == null || socket.readyState != WebSocket.open) {
-        return;
+        throw StateError('ACP WebSocket is closed');
       }
+      if (initializeReply) requireAgentForInitialize();
       await socket
           .addStream(Stream.value(text))
           .timeout(_limits.maxOutputStall);
     });
-    _webSocketWrites = write.catchError((Object _) {
+    _webSocketWrites = write.catchError((Object error) {
+      if (error is _ExpectedInitializeResponse) return;
       unawaited(
         close(WebSocketStatus.internalServerError, 'ACP output stalled'),
       );
@@ -860,17 +910,8 @@ class _HttpConnection {
         return;
       }
       expectInitial(id);
-      inbound.add(decoded);
-      final response = await initialResponse.future.timeout(
-        const Duration(seconds: 30),
-      );
-      await _sendWebSocketText(jsonEncode(response));
-      if (response.containsKey('error')) {
-        await close(WebSocketStatus.internalServerError, 'Initialize failed');
-      } else {
-        _webSocketInitialized = true;
-        startConnectHandlers();
-      }
+      forward(decoded);
+      await _sendWebSocketInitialize(id);
       return;
     }
     if (decoded['method'] == 'initialize' && _isRequestId(id)) {
@@ -886,6 +927,26 @@ class _HttpConnection {
       return;
     }
     forward(decoded);
+  }
+
+  Future<void> _sendWebSocketInitialize(Object? id) async {
+    try {
+      final response = await receiveInitializeResponse();
+      await _sendWebSocketText(jsonEncode(response), initializeReply: true);
+      if (response.containsKey('result')) {
+        _webSocketInitialized = true;
+        await finishInitialize();
+      } else {
+        await close(WebSocketStatus.internalServerError, 'Initialize failed');
+      }
+    } on _ExpectedInitializeResponse catch (error) {
+      if (_closed) return;
+      try {
+        await _sendWebSocketText(jsonEncode(_initializeFailure(id, error)));
+      } finally {
+        await close(WebSocketStatus.internalServerError, 'Initialize failed');
+      }
+    }
   }
 }
 

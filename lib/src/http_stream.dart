@@ -56,7 +56,6 @@ class _HttpAcpStream {
   Future<void>? _disposeFuture;
   final _closing = Completer<void>();
   bool _closed = false;
-  bool _writableClosed = false;
 
   _HttpAcpStream(String url, this._options)
     : _uri = Uri.parse(url),
@@ -64,10 +63,7 @@ class _HttpAcpStream {
     _writable.stream.listen(
       (message) => _enqueueWrite(message).ignore(),
       onError: (Object error, StackTrace stack) => _fail(error, stack),
-      onDone: () {
-        _writableClosed = true;
-        unawaited(_closeAfterWrites());
-      },
+      onDone: () => unawaited(_closeAfterWrites()),
     );
     _readable.onCancel = _close;
   }
@@ -75,14 +71,19 @@ class _HttpAcpStream {
   AcpStream get stream => AcpStream(
     readable: _readable.stream,
     writable: _writable.sink,
-    send: _enqueueWrite,
+    send: (message) => _writable.isClosed
+        ? Future<void>.error(StateError('ACP HTTP stream is closed'))
+        : _enqueueWrite(message),
   );
 
   Future<void> _enqueueWrite(Map<String, dynamic> message) {
-    if (_closed || _writableClosed) {
+    if (_closed) {
       return Future<void>.error(StateError('ACP HTTP stream is closed'));
     }
-    final write = _writes.then((_) => _write(message));
+    final write = _writes.then<void>((_) async {
+      await _write(message);
+      if (_closed) throw StateError('ACP HTTP stream is closed');
+    });
     _writes = write.catchError(_fail);
     return write;
   }
@@ -149,16 +150,16 @@ class _HttpAcpStream {
       throw StateError('ACP HTTP stream first message must be initialize');
     }
     final response = await _post(message);
-    final id = response.headers.value(_connectionHeader);
-    if (id != null && id.isNotEmpty) _connectionId = id;
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw await _httpError('ACP initialize failed', response);
     }
-    if (_connectionId == null) {
+    final id = response.headers.value(_connectionHeader);
+    if (id == null || id.isEmpty) {
       throw const HttpException(
         'Initialize response missing Acp-Connection-Id',
       );
     }
+    _connectionId = id;
     final decoded = jsonDecode(
       await readBoundedAcpText(response, _options.maxMessageBytes),
     );
@@ -374,15 +375,20 @@ class _HttpAcpStream {
       stream.cancel();
     }
     _eventStreams.clear();
-    await _deleteAndDispose();
+    _client.close(force: true);
+    await _deleteConnection();
+    if (_options.cookieStore == null) _cookieStore.clear();
     if (!_readable.isClosed) unawaited(_readable.close());
   }
 
-  Future<void> _deleteAndDispose() async {
+  Future<void> _deleteConnection() async {
+    if (_connectionId == null) return;
     const timeout = Duration(seconds: 5);
+    HttpClient? cleanupClient;
     try {
-      if (_connectionId == null) return;
-      final request = await _client.deleteUrl(_uri).timeout(timeout);
+      // Clean up the remote connection after aborting the active HTTP client.
+      cleanupClient = HttpClient();
+      final request = await cleanupClient.deleteUrl(_uri).timeout(timeout);
       _setHeaders(request, null);
       final response = await request.close().timeout(timeout);
       _storeCookies(response);
@@ -390,8 +396,7 @@ class _HttpAcpStream {
     } catch (_) {
       // Local disposal must finish even if the connection has already gone.
     } finally {
-      _client.close(force: true);
-      if (_options.cookieStore == null) _cookieStore.clear();
+      cleanupClient?.close(force: true);
     }
   }
 
