@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:acp_dart/acp_dart.dart';
 import 'package:test/test.dart';
 
+import 'typescript_peer_configuration.dart';
+
 class _ToolProcess {
   _ToolProcess(this.process, this.lines, this.stderr);
 
@@ -231,11 +233,7 @@ Future<Map<String, dynamic>> _httpJson(String url) async {
   }
 }
 
-Future<void> _runDartClientRound(
-  String endpoint,
-  MemoryAcpCookieStore cookies, {
-  required bool full,
-}) async {
+Future<void> _runDartClientRound(AcpStream stream, {required bool full}) async {
   final updates = <String, List<String>>{};
   var permissions = 0;
   var reads = 0;
@@ -270,13 +268,6 @@ Future<void> _runDartClientRound(
           );
         }
       });
-  final stream = createHttpStream(
-    endpoint,
-    options: HttpStreamOptions(
-      headers: const {'X-Interop-Token': 'dart-client'},
-      cookieStore: cookies,
-    ),
-  );
   final context = app.connect(stream);
   await context.ready;
   try {
@@ -427,55 +418,105 @@ Future<void> _runDartClientRound(
 }
 
 void main() {
-  final sdkRoot = Platform.environment['ACP_TYPESCRIPT_SDK_DIR'];
-  final skipReason = sdkRoot == null || sdkRoot.isEmpty
-      ? 'Set ACP_TYPESCRIPT_SDK_DIR to a local TypeScript SDK v1.5.0 clone'
-      : false;
+  for (final peer in typeScriptPeers) {
+    _registerTransportTests(peer);
+  }
 
   test(
-    'Dart client interoperates with official TypeScript HTTP/SSE server under stress',
+    'Dart client interoperates with official TypeScript 2.12.0 stdio agent',
     () async {
-      final server = await _startTool('tool/typescript_v15_http_server.ts', {
-        'ACP_TYPESCRIPT_SDK_DIR': sdkRoot!,
+      final process = await Process.start(
+        'bun',
+        ['run', 'tool/typescript_v15_http_server.ts'],
+        environment: {
+          ...Platform.environment,
+          ...publishedTypeScriptPeer.environment,
+          'ACP_INTEROP_TRANSPORT': 'stdio',
+        },
+      );
+      final stderr = process.stderr.transform(utf8.decoder).join();
+      addTearDown(() async {
+        process.kill();
+        await process.exitCode;
       });
-      addTearDown(server.stop);
+      await _runDartClientRound(
+        ndJsonStream(process.stdout, process.stdin),
+        full: true,
+      );
       expect(
-        await server.lines.moveNext().timeout(const Duration(seconds: 10)),
-        isTrue,
+        await process.exitCode.timeout(const Duration(seconds: 5)),
+        0,
+        reason: await stderr,
       );
-      final ready = _map(jsonDecode(server.lines.current));
-      final endpoint = ready['url'] as String;
-      expect(await _malformedHttpProbe(endpoint), HttpStatus.badRequest);
-
-      final cookies = MemoryAcpCookieStore();
-      await _runDartClientRound(endpoint, cookies, full: true);
-      await _runDartClientRound(endpoint, cookies, full: false);
-
-      final metrics = await _httpJson(
-        endpoint.replaceFirst('/acp', '/metrics'),
-      );
-      expect(metrics['initialize'], 2);
-      expect(metrics['prompt'], 7);
-      expect(metrics['permission'], 4);
-      expect(metrics['fileRead'], 4);
-      expect(metrics['sessionCancel'], 1);
-      expect(metrics['requestCancel'], 1);
-      expect(
-        metrics['permissionOutcomes'],
-        containsAll(['allow', 'reject', 'cancelled']),
-      );
-      expect(metrics['authenticated'], greaterThan(0));
-      expect(metrics['connectionHeader'], greaterThan(0));
-      expect(metrics['sessionHeader'], greaterThan(0));
-      expect(metrics['cookie'], greaterThan(0));
     },
-    skip: skipReason,
+    skip: publishedTypeScriptPeer.skipReason,
     timeout: const Timeout(Duration(seconds: 60)),
   );
+}
+
+void _registerTransportTests(TypeScriptPeer peer) {
+  for (final transport in ['http', if (peer.isPublished) 'websocket']) {
+    test(
+      'Dart client interoperates with TypeScript ${peer.version} $transport server under stress',
+      () async {
+        final server = await _startTool('tool/typescript_v15_http_server.ts', {
+          ...peer.environment,
+          'ACP_INTEROP_TRANSPORT': transport,
+        });
+        addTearDown(server.stop);
+        final hasEndpoint = await server.lines.moveNext().timeout(
+          const Duration(seconds: 10),
+        );
+        if (!hasEndpoint) fail('Peer did not start: ${await server.stderr}');
+        final ready = _map(jsonDecode(server.lines.current));
+        final endpoint = ready['url'] as String;
+        expect(await _malformedHttpProbe(endpoint), HttpStatus.badRequest);
+
+        final cookies = MemoryAcpCookieStore();
+        const headers = {'X-Interop-Token': 'dart-client'};
+        AcpStream createStream() => transport == 'http'
+            ? createHttpStream(
+                endpoint,
+                options: HttpStreamOptions(
+                  headers: headers,
+                  cookieStore: cookies,
+                ),
+              )
+            : createWebSocketStream(
+                ready['websocketUrl'] as String,
+                options: const WebSocketStreamOptions(headers: headers),
+              );
+        await _runDartClientRound(createStream(), full: true);
+        await _runDartClientRound(createStream(), full: false);
+
+        final metrics = await _httpJson(
+          endpoint.replaceFirst('/acp', '/metrics'),
+        );
+        expect(metrics['initialize'], 2);
+        expect(metrics['prompt'], 7);
+        expect(metrics['permission'], 4);
+        expect(metrics['fileRead'], 4);
+        expect(metrics['sessionCancel'], 1);
+        expect(metrics['requestCancel'], 1);
+        expect(
+          metrics['permissionOutcomes'],
+          containsAll(['allow', 'reject', 'cancelled']),
+        );
+        expect(metrics['authenticated'], greaterThan(0));
+        if (transport == 'http') {
+          expect(metrics['connectionHeader'], greaterThan(0));
+          expect(metrics['sessionHeader'], greaterThan(0));
+          expect(metrics['cookie'], greaterThan(0));
+        }
+      },
+      skip: peer.skipReason,
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
+  }
 
   for (final transport in ['http', 'websocket']) {
     test(
-      'official TypeScript client interoperates with Dart $transport server under stress',
+      'TypeScript ${peer.version} client interoperates with Dart $transport server under stress',
       () async {
         final state = _DartStressState();
         final server = await AcpHttpServer.bind(
@@ -489,7 +530,7 @@ void main() {
             '$scheme://${server.address.address}:${server.port}/acp';
         final clientProcess =
             await _startTool('tool/typescript_v15_transport_client.ts', {
-              'ACP_TYPESCRIPT_SDK_DIR': sdkRoot!,
+              ...peer.environment,
               'ACP_INTEROP_URL': endpoint,
               'ACP_INTEROP_TRANSPORT': transport,
             });
@@ -536,7 +577,7 @@ void main() {
         );
         expect(state.fileContents, everyElement('typescript-client-file'));
       },
-      skip: skipReason,
+      skip: peer.skipReason,
       timeout: const Timeout(Duration(seconds: 60)),
     );
   }

@@ -227,52 +227,56 @@ void main() {
     await server.close(force: true);
   });
 
-  test('HTTP stream reports JSON-RPC batches from SSE', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.listen((request) async {
-      if (request.method == 'POST') {
-        final message =
-            jsonDecode(await utf8.decoder.bind(request).join())
-                as Map<String, dynamic>;
-        request.response.headers.set('Acp-Connection-Id', 'c-1');
-        request.response.headers.contentType = ContentType.json;
-        request.response.write(
-          jsonEncode({'jsonrpc': '2.0', 'id': message['id'], 'result': {}}),
-        );
-      } else if (request.method == 'GET') {
-        request.response.headers.contentType = ContentType(
-          'text',
-          'event-stream',
-        );
-        request.response.write('data: [{"jsonrpc":"2.0","id":1}]\n\n');
-      }
-      await request.response.close();
-    });
-    final stream = createHttpStream(
-      'http://${server.address.address}:${server.port}/acp',
-    );
-    final incoming = StreamIterator(stream.readable);
-    stream.writable.add({
-      'jsonrpc': '2.0',
-      'id': 1,
-      'method': 'initialize',
-      'params': {},
-    });
-    expect(await incoming.moveNext(), isTrue);
-    await expectLater(
-      incoming.moveNext(),
-      throwsA(
-        isA<HttpException>().having(
-          (error) => error.message,
-          'message',
-          contains('JSON-RPC batches are unsupported'),
-        ),
-      ),
-    );
-    await incoming.cancel();
-    await stream.writable.close();
-    await server.close(force: true);
-  });
+  test(
+    'HTTP stream skips batches and parses SSE with CR line endings',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        if (request.method == 'POST') {
+          final message =
+              jsonDecode(await utf8.decoder.bind(request).join())
+                  as Map<String, dynamic>;
+          request.response.headers.set('Acp-Connection-Id', 'c-1');
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(
+            jsonEncode({'jsonrpc': '2.0', 'id': message['id'], 'result': {}}),
+          );
+        } else if (request.method == 'GET') {
+          request.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+          );
+          request.response.add(
+            utf8.encode('\ufeffdata: [{"jsonrpc":"2.0","id":1}]\r\r'),
+          );
+          await request.response.flush();
+          request.response.add(
+            utf8.encode('\ufeffdata: {"method":"ignore-bom"}\r\r'),
+          );
+          request.response.write('data: {"jsonrpc":"2.0",\r');
+          await request.response.flush();
+          request.response.write('\ndata: "method":"ready"}\r\r');
+        }
+        await request.response.close();
+      });
+      final stream = createHttpStream(
+        'http://${server.address.address}:${server.port}/acp',
+      );
+      final incoming = StreamIterator(stream.readable);
+      stream.writable.add({
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'initialize',
+        'params': {},
+      });
+      expect(await incoming.moveNext(), isTrue);
+      expect(await incoming.moveNext(), isTrue);
+      expect(incoming.current, {'jsonrpc': '2.0', 'method': 'ready'});
+      await incoming.cancel();
+      await stream.writable.close();
+      await server.close(force: true);
+    },
+  );
 
   test('HTTP transport preserves reserved SSE and delete headers', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

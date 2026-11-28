@@ -26,13 +26,46 @@ void main() {
     await peer.close();
   });
 
-  test('agent dispatches logout over NDJSON', () async {
-    final peer = _Peer();
-    AgentSideConnection((_) => _SupportedAgent(), peer.stream);
-    peer.send({'jsonrpc': '2.0', 'id': 1, 'method': 'logout', 'params': {}});
-    expect(await peer.next(), {'jsonrpc': '2.0', 'id': 1, 'result': {}});
-    await peer.close();
-  });
+  test(
+    'agent dispatches parameterless logout and session list over NDJSON',
+    () async {
+      final peer = _Peer();
+      AgentSideConnection((_) => _SupportedAgent(), peer.stream);
+      var id = 0;
+      for (final method in ['logout', 'session/list']) {
+        for (final params in [
+          <String, Object?>{},
+          {'params': null},
+        ]) {
+          peer.send({'jsonrpc': '2.0', 'id': id, 'method': method, ...params});
+          expect(await peer.next(), {
+            'jsonrpc': '2.0',
+            'id': id++,
+            'result': method == 'logout'
+                ? <String, Object?>{}
+                : {'nextCursor': null, 'sessions': []},
+          });
+        }
+      }
+      for (final (method, params) in [
+        ('logout', false),
+        ('session/close', null),
+      ]) {
+        peer.send({
+          'jsonrpc': '2.0',
+          'id': id,
+          'method': method,
+          'params': params,
+        });
+        expect(await peer.next(), {
+          'jsonrpc': '2.0',
+          'id': id++,
+          'error': containsPair('code', -32602),
+        });
+      }
+      await peer.close();
+    },
+  );
 
   test(
     'client dispatches elicitation create and complete over NDJSON',
@@ -155,6 +188,32 @@ void main() {
     expect(logoutRequest['method'], 'logout');
     peer.respond(logoutRequest, {});
     expect(await loggedOut, isA<LogoutResponse>());
+    await peer.close();
+  });
+
+  test('closing or deleting an absent session succeeds over NDJSON', () async {
+    final peer = _Peer();
+    final client = ClientSideConnection((_) => _Client(), peer.stream);
+    final params = {'sessionId': 'absent'};
+    final responses = [
+      client.closeSession(CloseSessionRequest.fromJson(params)),
+      client.deleteSession(DeleteSessionRequest.fromJson(params)),
+    ];
+    for (final method in ['session/close', 'session/delete']) {
+      final request = await peer.next();
+      expect(request['method'], method);
+      peer.send({
+        'jsonrpc': '2.0',
+        'id': request['id'],
+        'error': RequestError.sessionNotFound(
+          'absent',
+        ).toErrorResponse().toJson(),
+      });
+    }
+    expect(await Future.wait(responses), [
+      isA<CloseSessionResponse>(),
+      isA<DeleteSessionResponse>(),
+    ]);
     await peer.close();
   });
 
@@ -575,6 +634,11 @@ class _Agent extends Agent {
 }
 
 class _SupportedAgent extends _Agent with AgentV15Handler {
+  @override
+  Future<ListSessionsResponse>? listSessions(
+    ListSessionsRequest params,
+  ) async => ListSessionsResponse(sessions: []);
+
   @override
   Future<DeleteSessionResponse>? deleteSession(
     DeleteSessionRequest params,

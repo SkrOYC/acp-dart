@@ -284,27 +284,46 @@ void main() {
       await writableSubscription.cancel();
     });
 
-    test('stable NDJSON connections close on JSON-RPC batches', () async {
-      final input = StreamController<List<int>>();
-      final output = StreamController<List<int>>();
-      final outputSubscription = output.stream.listen((_) {});
-      var calls = 0;
-      final connection = Connection(
-        (_, _) async {
-          calls++;
-          return null;
-        },
-        (_, _) async {},
-        ndJsonStream(input.stream, output.sink),
-      );
-      input.add(utf8.encode('[{"jsonrpc":"2.0","id":1,"method":"x"}]\n'));
-      await connection.closed;
-      expect(connection.closeReason, isA<TypeError>());
-      expect(calls, 0);
-      await input.close();
-      await output.close();
-      await outputSubscription.cancel();
-    });
+    test(
+      'stable NDJSON rejects a batch and accepts the next request',
+      () async {
+        final input = StreamController<List<int>>();
+        final output = StreamController<List<int>>();
+        final replies = StreamIterator(
+          output.stream.transform(utf8.decoder).transform(const LineSplitter()),
+        );
+        var calls = 0;
+        final connection = Connection(
+          (_, _) async {
+            calls++;
+            return null;
+          },
+          (_, _) async {},
+          ndJsonStream(input.stream, output.sink),
+        );
+        input.add(utf8.encode('[{"jsonrpc":"2.0","id":1,"method":"x"}]\n'));
+        expect(await replies.moveNext(), isTrue);
+        expect(jsonDecode(replies.current), {
+          'jsonrpc': '2.0',
+          'id': null,
+          'error': {'code': -32600, 'message': startsWith('Invalid request')},
+        });
+        expect(calls, 0);
+        input.add(utf8.encode('{"jsonrpc":"2.0","id":2,"method":"echo"}\n'));
+        expect(await replies.moveNext(), isTrue);
+        expect(jsonDecode(replies.current), {
+          'jsonrpc': '2.0',
+          'id': 2,
+          'result': null,
+        });
+        expect(calls, 1);
+        expect(connection.isClosed, isFalse);
+        connection.close();
+        await input.close();
+        await replies.cancel();
+        await output.close();
+      },
+    );
 
     test('remote JSON-RPC errors become RequestError', () async {
       final readable = StreamController<Map<String, dynamic>>();
@@ -356,6 +375,35 @@ void main() {
       await readable.close();
       await writable.close();
       await writableSubscription.cancel();
+    });
+
+    test('response type failure settles only the matching request', () async {
+      final readable = StreamController<Map<String, dynamic>>();
+      final writable = StreamController<Map<String, dynamic>>();
+      final sent = StreamIterator(writable.stream);
+      final connection = Connection(
+        (_, _) async => null,
+        (_, _) async {},
+        AcpStream(readable: readable.stream, writable: writable.sink),
+      );
+      final mismatch = connection.sendRequest<String>('wrong-type');
+      final failure = expectLater(mismatch, throwsA(isA<TypeError>()));
+      expect(await sent.moveNext(), isTrue);
+      readable.add({'jsonrpc': '2.0', 'id': sent.current['id'], 'result': 1});
+      await failure;
+
+      final next = connection.sendRequest<String>('next');
+      expect(await sent.moveNext(), isTrue);
+      expect(sent.current['method'], 'next');
+      readable.add({
+        'jsonrpc': '2.0',
+        'id': sent.current['id'],
+        'result': 'response',
+      });
+      expect(await next, 'response');
+      await readable.close();
+      await sent.cancel();
+      await writable.close();
     });
 
     test('cancel notification preserves the pending response future', () async {
@@ -2182,6 +2230,7 @@ class MockConnection implements Connection {
     String method, {
     required Future<void> cancellation,
     dynamic params,
+    bool stopWaitingOnCancel = false,
   }) => sendRequest<T>(method, params);
 
   @override

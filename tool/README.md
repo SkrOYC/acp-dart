@@ -1,52 +1,41 @@
-# TypeScript v1.5 interop tests
+# TypeScript peer tests
 
-The opt-in tests run Dart against an official TypeScript SDK v1.5.0 checkout.
-They cover these peer and transport combinations:
+The opt-in suite runs Dart against the published `@agentclientprotocol/sdk` v2.12.0 package. It uses the package's default stable ACP v1 entry point and its experimental transport adapters. [TypeScript SDK v2.12.0](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)
 
-| Client | Server | Transport |
+## Run the stable peer suite
+
+From the Dart repository root, install the pinned TypeScript dependencies with Bun and run the Dart test suite.
+
+```sh
+bun install --cwd tool/typescript_peer --frozen-lockfile
+ACP_TYPESCRIPT_PEER=1 dart test
+```
+
+The peers communicate through subprocess pipes or loopback sockets.
+
+| Transport | TypeScript client to Dart agent | Dart client to TypeScript agent |
 | --- | --- | --- |
-| TypeScript | Dart example agent | stdio and NDJSON |
-| Dart | TypeScript `AcpServer` | HTTP and SSE |
-| TypeScript | Dart `AcpHttpServer` | HTTP and SSE |
-| TypeScript | Dart `AcpHttpServer` | WebSocket |
+| Standard I/O (stdio) | Example agent and typed agent covering updates, cancellation, system prompts, and optional requests | Stable session lifecycle, capabilities, client callbacks, and concurrent prompts |
+| Streamable HTTP with server-sent events (SSE) | Dart HTTP server | Official TypeScript `AcpServer` |
+| WebSocket | Dart WebSocket server | Official TypeScript `AcpServer` |
 
-The transport stress suite covers malformed input, initialization, routing
-headers, affinity cookies, concurrent sessions, and concurrent prompts. It also
-covers ordered updates and allow, reject, and cancelled permission outcomes.
-The suite also covers file reads, request errors, both cancellation forms,
-connection closure, and reconnects.
+The suite exercises every stable v1 method across the peer scenarios. It checks initialization, capability-gated system prompts, subagent and plan updates, session lifecycle, file and terminal callbacks, form and URL elicitation, and both cancellation methods. The transport scenarios also check malformed inputs, concurrent sessions, routing, closure, and reconnects.
 
-The stdio test also covers the legacy Dart example and cooperative request
-cancellation.
+To type-check the TypeScript harnesses, run `bun run --cwd tool/typescript_peer typecheck`.
 
-Clone the pinned SDK tag and install its dependencies with Bun:
+## Run the v1.5.0 compatibility suite
+
+Clone the official SDK at tag `v1.5.0` and install its dependencies with Bun. In these commands, `SDK_DIRECTORY` is the path to the local clone.
 
 ```sh
-git clone --branch v1.5.0 https://github.com/agentclientprotocol/typescript-sdk.git /path/to/typescript-sdk-v1.5.0
-cd /path/to/typescript-sdk-v1.5.0
-bun install
+git clone --branch v1.5.0 https://github.com/agentclientprotocol/typescript-sdk.git SDK_DIRECTORY
+bun install --cwd SDK_DIRECTORY --frozen-lockfile
 ```
 
-Run all interop tests from the `acp_dart` repository:
+From the Dart repository root, run the compatibility suite.
 
 ```sh
-ACP_TYPESCRIPT_SDK_DIR=/path/to/typescript-sdk-v1.5.0 \
-  dart test \
-    test/typescript_v15_interop_test.dart \
-    test/typescript_v15_transport_interop_test.dart
+ACP_TYPESCRIPT_SDK_DIR=SDK_DIRECTORY dart test
 ```
 
-Set `ACP_TYPESCRIPT_SDK_DIR` to any local clone whose `HEAD` is exactly tagged
-`v1.5.0`. The tests use local loopback connections and do not contact an
-external service.
-
-The reverse WebSocket direction is excluded from the gate. Bun 1.3.13 doesn't
-implement the `ws.WebSocket` `upgrade` event used by the pinned SDK's Node
-WebSocket stack. In the pinned checkout, `bun test src/ws-stream.test.ts`
-reports this limitation. Its real socket initialization, permission, reconnect,
-and concurrent session cases time out. HTTP is tested in both directions. The
-WebSocket gate uses the official TypeScript client API over an actual socket to
-the Dart server.
-
-For the complete matrix and results, see the
-[TypeScript v1.5 interoperability stress report](typescript_v15_stress_report.md).
+The v1.5.0 suite covers TypeScript to Dart over stdio and WebSocket and both directions over HTTP with SSE. Set both environment variables to run the stable and compatibility suites together. [v1.5.0 transport stress report](typescript_v15_stress_report.md)

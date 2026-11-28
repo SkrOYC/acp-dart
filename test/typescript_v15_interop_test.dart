@@ -4,14 +4,18 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'typescript_peer_configuration.dart';
+
 void main() {
-  final sdkRoot = Platform.environment['ACP_TYPESCRIPT_SDK_DIR'];
+  for (final peer in typeScriptPeers) {
+    _registerPeerTests(peer);
+  }
+}
 
+void _registerPeerTests(TypeScriptPeer peer) {
   test(
-    'official TypeScript v1.5 client completes ACP over Dart stdio agent',
+    'official TypeScript ${peer.version} client completes ACP over Dart stdio agent',
     () async {
-      if (sdkRoot == null || sdkRoot.isEmpty) return;
-
       final root = Directory.current.absolute.path;
       final process = await Process.start(
         'bun',
@@ -19,7 +23,7 @@ void main() {
         environment: {
           ...Platform.environment,
           'ACP_DART_ROOT': root,
-          'ACP_TYPESCRIPT_SDK_DIR': sdkRoot,
+          ...peer.environment,
         },
       );
       final stdout = process.stdout.transform(utf8.decoder).join();
@@ -34,7 +38,9 @@ void main() {
         } on TimeoutException {
           process.kill(ProcessSignal.sigkill);
         }
-        throw StateError('TypeScript v1.5 interop process timed out');
+        throw StateError(
+          'TypeScript ${peer.version} interop process timed out',
+        );
       }
 
       expect(exitCode, 0, reason: await stderr);
@@ -55,9 +61,7 @@ void main() {
         anyOf(isEmpty, equals(['Got response to unknown request null'])),
       );
     },
-    skip: sdkRoot == null || sdkRoot.isEmpty
-        ? 'Set ACP_TYPESCRIPT_SDK_DIR to a local TypeScript SDK v1.5.0 clone'
-        : false,
+    skip: peer.skipReason,
     timeout: const Timeout(Duration(seconds: 55)),
   );
 }

@@ -1,5 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
+import { Readable, Writable } from "node:stream";
+
+import { listenForPeerWebSocket } from "./typescript_peer/listen.ts";
+import { loadPeerSdk } from "./typescript_peer/sdk.ts";
 
 interface PromptParams {
   readonly sessionId: string;
@@ -24,25 +27,11 @@ interface Deferred {
   resolve(): void;
 }
 
-const sdkRoot = process.env.ACP_TYPESCRIPT_SDK_DIR;
-if (!sdkRoot) {
-  throw new Error("Set ACP_TYPESCRIPT_SDK_DIR");
-}
-
-const sdkTag = execFileSync(
-  "git",
-  ["-C", sdkRoot, "describe", "--tags", "--exact-match", "HEAD"],
-  { encoding: "utf8" },
-).trim();
-if (sdkTag !== "v1.5.0") {
-  throw new Error(`Expected TypeScript SDK tag v1.5.0, found ${sdkTag}`);
-}
-
-const acp = await import(`${sdkRoot}/src/acp.ts`);
-const { AcpServer } = await import(`${sdkRoot}/src/server.ts`);
-const { createNodeHttpHandler } = await import(
-  `${sdkRoot}/src/node-adapter.ts`
-);
+const {
+  acp,
+  server: { AcpServer },
+  node: { createNodeHttpHandler },
+} = await loadPeerSdk();
 
 const sessions = new Set<string>();
 const sessionCancels = new Map<string, Deferred>();
@@ -186,61 +175,78 @@ const agent = acp
     },
   );
 
-const acpServer = new AcpServer({ agent });
-const acpHandler = createNodeHttpHandler(acpServer);
-const httpServer = createServer((request, response) => {
-  const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-  if (path === "/metrics") {
-    response.writeHead(200, { "Content-Type": "application/json" });
-    response.end(JSON.stringify({ ...requestCounts, permissionOutcomes }));
-    return;
-  }
-  if (path !== "/acp") {
-    response.writeHead(404).end();
-    return;
-  }
-  if (request.headers["x-interop-token"] === "dart-client") {
-    requestCounts.authenticated += 1;
-  }
-  if (request.headers.cookie?.includes("affinity=ts-peer")) {
-    requestCounts.cookie += 1;
-  }
-  if (request.headers["acp-connection-id"]) {
-    requestCounts.connectionHeader += 1;
-  }
-  if (request.headers["acp-session-id"]) {
-    requestCounts.sessionHeader += 1;
-  }
-  response.setHeader("Set-Cookie", "affinity=ts-peer; Path=/; SameSite=Lax");
-  acpHandler(request, response);
-});
-
-httpServer.listen(0, "127.0.0.1", () => {
-  const address = httpServer.address();
-  if (address === null || typeof address === "string") {
-    throw new Error("TypeScript stress server did not bind a TCP port");
-  }
-  process.stdout.write(
-    `${JSON.stringify({ url: `http://127.0.0.1:${address.port}/acp` })}\n`,
+if (process.env.ACP_INTEROP_TRANSPORT === "stdio") {
+  const stream = acp.ndJsonStream(
+    Writable.toWeb(process.stdout),
+    Readable.toWeb(process.stdin),
   );
-});
+  const connection = agent.connect(stream);
+  await connection.closed;
+} else {
+  const acpServer = new AcpServer({ agent });
+  const acpHandler = createNodeHttpHandler(acpServer);
+  const httpServer = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    if (path === "/metrics") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ ...requestCounts, permissionOutcomes }));
+      return;
+    }
+    if (path !== "/acp") {
+      response.writeHead(404).end();
+      return;
+    }
+    if (request.headers["x-interop-token"] === "dart-client") {
+      requestCounts.authenticated += 1;
+    }
+    if (request.headers.cookie?.includes("affinity=ts-peer")) {
+      requestCounts.cookie += 1;
+    }
+    if (request.headers["acp-connection-id"]) {
+      requestCounts.connectionHeader += 1;
+    }
+    if (request.headers["acp-session-id"]) {
+      requestCounts.sessionHeader += 1;
+    }
+    response.setHeader("Set-Cookie", "affinity=ts-peer; Path=/; SameSite=Lax");
+    acpHandler(request, response);
+  });
 
-let closing = false;
-async function close(): Promise<void> {
-  if (closing) return;
-  closing = true;
-  await acpServer.close();
-  await new Promise<void>((resolve, reject) => {
-    httpServer.close((error) => {
-      if (error) reject(error);
-      else resolve();
+  const webSocketServer =
+    process.env.ACP_INTEROP_TRANSPORT === "websocket"
+      ? listenForPeerWebSocket(acpServer, (headers) => {
+          if (headers.get("x-interop-token") === "dart-client") {
+            requestCounts.authenticated += 1;
+          }
+        })
+      : undefined;
+
+  httpServer.listen(0, "127.0.0.1", () => {
+    const address = httpServer.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("TypeScript stress server did not bind a TCP port");
+    }
+    const url = `http://127.0.0.1:${address.port}/acp`;
+    const websocketUrl = webSocketServer
+      ? `ws://127.0.0.1:${webSocketServer.port}/acp`
+      : undefined;
+    process.stdout.write(`${JSON.stringify({ url, websocketUrl })}\n`);
+  });
+
+  const close = async () => {
+    await acpServer.close();
+    await webSocketServer?.stop(true);
+    await new Promise<void>((resolve, reject) => {
+      httpServer.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
     });
+  };
+  process.once("SIGTERM", () => {
+    void close().finally(() => process.exit(0));
+  });
+  process.once("SIGINT", () => {
+    void close().finally(() => process.exit(0));
   });
 }
-
-process.on("SIGTERM", () => {
-  void close().finally(() => process.exit(0));
-});
-process.on("SIGINT", () => {
-  void close().finally(() => process.exit(0));
-});

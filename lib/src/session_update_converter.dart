@@ -47,7 +47,12 @@ class SessionUpdateConverter
         return CompactionUpdateSessionUpdateV15.fromJson(data);
       case 'compaction_summary_chunk':
         return CompactionSummaryChunkSessionUpdateV15.fromJson(data);
-
+      case 'subagent_update':
+        return SubagentUpdate.fromJson(data);
+      case 'session_message':
+        return SessionMessage.fromJson(data);
+      case 'session_message_chunk':
+        return SessionMessageChunk.fromJson(data);
       default:
         return UnknownSessionUpdate(rawJson: json);
     }
@@ -102,6 +107,15 @@ class SessionUpdateConverter
     }
     if (object is CompactionSummaryChunkSessionUpdateV15) {
       return {'sessionUpdate': 'compaction_summary_chunk', ...object.toJson()};
+    }
+    if (object is SubagentUpdate) {
+      return {'sessionUpdate': 'subagent_update', ...object.toJson()};
+    }
+    if (object is SessionMessage) {
+      return {'sessionUpdate': 'session_message', ...object.toJson()};
+    }
+    if (object is SessionMessageChunk) {
+      return {'sessionUpdate': 'session_message_chunk', ...object.toJson()};
     }
 
     if (object is UnknownSessionUpdate) {

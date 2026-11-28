@@ -15,10 +15,11 @@ class McpServerConverter
     if (type == 'sse') {
       return SseMcpServer.fromJson(json);
     }
-    if (json.containsKey('command')) {
+    if ((!json.containsKey('type') || type == 'stdio') &&
+        json.containsKey('command')) {
       return StdioMcpServer.fromJson(json);
     }
-    throw ArgumentError('Unknown McpServer type: $json');
+    throw ArgumentError.value(type, 'type', 'Unknown MCP server type');
   }
 
   @override

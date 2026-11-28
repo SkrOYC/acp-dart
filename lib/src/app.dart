@@ -47,13 +47,26 @@ class AppContext {
     String method, {
     dynamic params,
     Future<void>? cancellation,
-  }) => cancellation == null
-      ? _connection.sendRequest<T>(method, params)
-      : _connection.sendRequestWithCancellation<T>(
-          method,
-          cancellation: cancellation,
-          params: params,
-        );
+    bool stopWaitingOnCancel = false,
+  }) async {
+    try {
+      return cancellation == null
+          ? await _connection.sendRequest<T>(method, params)
+          : await _connection.sendRequestWithCancellation<T>(
+              method,
+              cancellation: cancellation,
+              params: params,
+              stopWaitingOnCancel: stopWaitingOnCancel,
+            );
+    } on RequestError catch (error) {
+      if (_newSession != null &&
+          (method == 'session/close' || method == 'session/delete') &&
+          error.code == RequestError.resourceNotFoundCode) {
+        return <String, dynamic>{} as T;
+      }
+      rethrow;
+    }
+  }
 
   Future<void> notify(String method, [dynamic params]) =>
       _connection.sendNotification(method, params);
@@ -74,6 +87,7 @@ class ActiveSession {
   final Future<PromptResponse> Function(
     List<ContentBlock> prompt,
     Future<void>? cancellation,
+    bool stopWaitingOnCancel,
   )
   _prompt;
   final Future<void> Function() _dispose;
@@ -89,8 +103,11 @@ class ActiveSession {
 
   String get sessionId => response.sessionId;
 
-  Future<PromptResponse> prompt(Object prompt, {Future<void>? cancellation}) =>
-      _prompt(_promptBlocks(prompt), cancellation);
+  Future<PromptResponse> prompt(
+    Object prompt, {
+    Future<void>? cancellation,
+    bool stopWaitingOnCancel = false,
+  }) => _prompt(_promptBlocks(prompt), cancellation, stopWaitingOnCancel);
 
   Future<void> dispose() => _dispose();
 
@@ -142,6 +159,7 @@ class SessionBuilder {
           ? null
           : List.of(_request.additionalDirectories!),
       mcpServers: [..._request.mcpServers, server],
+      systemPrompt: _request.systemPrompt,
     );
     return this;
   }
@@ -152,6 +170,19 @@ class SessionBuilder {
       cwd: _request.cwd,
       additionalDirectories: List.of(directories),
       mcpServers: List.of(_request.mcpServers),
+      systemPrompt: _request.systemPrompt,
+    );
+    return this;
+  }
+
+  /// Sets session instructions when the agent advertises system prompt support.
+  SessionBuilder withSystemPrompt(SystemPrompt systemPrompt) {
+    _request = NewSessionRequest(
+      meta: _request.meta,
+      cwd: _request.cwd,
+      additionalDirectories: _request.additionalDirectories,
+      mcpServers: _request.mcpServers,
+      systemPrompt: systemPrompt,
     );
     return this;
   }
@@ -163,6 +194,7 @@ class SessionBuilder {
         ? null
         : List.unmodifiable(_request.additionalDirectories!),
     mcpServers: List.unmodifiable(_request.mcpServers),
+    systemPrompt: _request.systemPrompt,
   );
 
   Future<ActiveSession> start() => _start(toRequest());
@@ -220,6 +252,8 @@ class AgentApp {
   }
 
   AppContext connect(AcpStream stream) {
+    final initialize = agentMethods['initialize']!;
+    var initialized = false;
     late final AppContext context;
     late final Connection connection;
     Future<dynamic> dispatch(
@@ -227,9 +261,26 @@ class AgentApp {
       dynamic params,
       RequestContext? requestContext,
     ) async {
+      if (method != initialize &&
+          !initialized &&
+          _requests.containsKey(initialize)) {
+        throw RequestError(
+          -32600,
+          "Invalid request: ACP connection must be initialized before '$method'",
+        );
+      }
       final handler = _requests[method];
       if (handler == null) throw RequestError.methodNotFound(method);
-      return handler(params, AppContext._(connection, null, requestContext));
+      final handlerContext = AppContext._(connection, null, requestContext);
+      if (method == initialize) {
+        final result = await handler(params, handlerContext);
+        initialized = true;
+        return result;
+      }
+      if (method == 'logout' || method == 'session/list') {
+        params ??= <String, dynamic>{};
+      }
+      return handler(params, handlerContext);
     }
 
     connection = Connection(
@@ -250,15 +301,8 @@ class AgentApp {
     return context;
   }
 
-  Future<T> connectWith<T>(AcpStream stream, AppOperation<T> operation) async {
-    final context = connect(stream);
-    try {
-      await context.ready;
-      return await operation(context);
-    } finally {
-      context.close();
-    }
-  }
+  Future<T> connectWith<T>(AcpStream stream, AppOperation<T> operation) async =>
+      _runWhileConnected(connect(stream), operation);
 }
 
 /// Client-side app with request and notification handlers.
@@ -303,15 +347,8 @@ class ClientApp {
 
   AppContext connect(AcpStream stream) => _connect(stream);
 
-  Future<T> connectWith<T>(AcpStream stream, AppOperation<T> operation) async {
-    final context = _connect(stream);
-    try {
-      await context.ready;
-      return await operation(context);
-    } finally {
-      context.close();
-    }
-  }
+  Future<T> connectWith<T>(AcpStream stream, AppOperation<T> operation) async =>
+      _runWhileConnected(connect(stream), operation);
 
   AppContext _connect(AcpStream stream) {
     late final AppContext context;
@@ -389,7 +426,7 @@ class ClientApp {
     return ActiveSession._(
       parsed,
       updates.stream,
-      (prompt, cancellation) async {
+      (prompt, cancellation, stopWaitingOnCancel) async {
         updates.events.clearErrors();
         final params = {
           'sessionId': parsed.sessionId,
@@ -405,6 +442,7 @@ class ClientApp {
                   agentMethods['sessionPrompt']!,
                   cancellation: cancellation,
                   params: params,
+                  stopWaitingOnCancel: stopWaitingOnCancel,
                 );
           final promptResponse = result is PromptResponse
               ? result
@@ -506,6 +544,23 @@ class _QueuedSessionError {
   final Object error;
 
   const _QueuedSessionError(this.error);
+}
+
+Future<T> _runWhileConnected<T>(
+  AppContext context,
+  AppOperation<T> operation,
+) async {
+  try {
+    return await Future.any<T>([
+      context.ready.then((_) {
+        if (context.isClosed) throw context.closeReason!;
+        return operation(context);
+      }),
+      context.closed.then((_) => throw context.closeReason!),
+    ]);
+  } finally {
+    context.close();
+  }
 }
 
 Future<void> _runConnectHandlers(

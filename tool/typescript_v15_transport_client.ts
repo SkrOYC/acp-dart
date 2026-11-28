@@ -1,4 +1,13 @@
-import { execFileSync } from "node:child_process";
+import {
+  loadPeerSdk,
+  type ClientNotificationContext,
+  type ClientRequestContext,
+  type ReadTextFileRequest,
+  type ReadTextFileResponse,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+  type SessionNotification,
+} from "./typescript_peer/sdk.ts";
 
 interface ClientContext {
   request<Response>(
@@ -7,27 +16,6 @@ interface ClientContext {
     options?: { readonly cancellationSignal?: AbortSignal },
   ): Promise<Response>;
   notify(method: string, params: object): Promise<void>;
-}
-
-interface SessionUpdateContext {
-  readonly params: {
-    readonly sessionId: string;
-    readonly update: {
-      readonly sessionUpdate: string;
-      readonly content?: { readonly type: string; readonly text?: string };
-    };
-  };
-}
-
-interface PermissionContext {
-  readonly params: {
-    readonly toolCall: { readonly toolCallId: string };
-    readonly options: Array<{ readonly optionId: string }>;
-  };
-}
-
-interface ReadContext {
-  readonly params: { readonly path: string };
 }
 
 interface StressSummary {
@@ -48,30 +36,17 @@ interface StressSummary {
   observedCustomHeaders: number;
 }
 
-const sdkRoot = process.env.ACP_TYPESCRIPT_SDK_DIR;
-const endpoint = process.env.ACP_INTEROP_URL;
+const requestedEndpoint = process.env.ACP_INTEROP_URL;
 const transportName = process.env.ACP_INTEROP_TRANSPORT;
-if (!sdkRoot || !endpoint || !transportName) {
-  throw new Error(
-    "Set ACP_TYPESCRIPT_SDK_DIR, ACP_INTEROP_URL, and ACP_INTEROP_TRANSPORT",
-  );
+if (!requestedEndpoint || !transportName) {
+  throw new Error("Set ACP_INTEROP_URL and ACP_INTEROP_TRANSPORT");
 }
+const endpoint = requestedEndpoint;
 if (transportName !== "http" && transportName !== "websocket") {
   throw new Error(`Unsupported transport ${transportName}`);
 }
 
-const sdkTag = execFileSync(
-  "git",
-  ["-C", sdkRoot, "describe", "--tags", "--exact-match", "HEAD"],
-  { encoding: "utf8" },
-).trim();
-if (sdkTag !== "v1.5.0") {
-  throw new Error(`Expected TypeScript SDK tag v1.5.0, found ${sdkTag}`);
-}
-
-const acp = await import(`${sdkRoot}/src/acp.ts`);
-const http = await import(`${sdkRoot}/src/http-stream.ts`);
-const ws = await import(`${sdkRoot}/src/ws-stream.ts`);
+const { acp, http, ws } = await loadPeerSdk();
 
 const summary: StressSummary = {
   transport: transportName,
@@ -98,7 +73,9 @@ function requestErrorCode(error: unknown): number | undefined {
   return undefined;
 }
 
-function textUpdate(context: SessionUpdateContext): void {
+function textUpdate(
+  context: ClientNotificationContext<SessionNotification>,
+): void {
   const { sessionId, update } = context.params;
   if (
     update.sessionUpdate !== "agent_message_chunk" ||
@@ -112,7 +89,9 @@ function textUpdate(context: SessionUpdateContext): void {
   summary.updates += 1;
 }
 
-function permissionResponse(context: PermissionContext): object {
+function permissionResponse(
+  context: ClientRequestContext<RequestPermissionRequest>,
+): RequestPermissionResponse {
   summary.permissions += 1;
   const id = context.params.toolCall.toolCallId;
   if (id.includes("cancel-permission")) {
@@ -126,7 +105,9 @@ function permissionResponse(context: PermissionContext): object {
   return { outcome: { outcome: "selected", optionId: option.optionId } };
 }
 
-function readResponse(context: ReadContext): object {
+function readResponse(
+  context: ClientRequestContext<ReadTextFileRequest>,
+): ReadTextFileResponse {
   summary.fileReads += 1;
   if (context.params.path !== "/virtual/project.txt") {
     throw new Error(`Unexpected read path ${context.params.path}`);
@@ -134,19 +115,25 @@ function readResponse(context: ReadContext): object {
   return { content: "typescript-client-file" };
 }
 
-const observingFetch: typeof globalThis.fetch = async (input, init) => {
-  const request = new Request(input, init);
-  if (request.headers.get("Acp-Connection-Id")) {
-    summary.observedConnectionHeaders += 1;
-  }
-  if (request.headers.get("Acp-Session-Id")) {
-    summary.observedSessionHeaders += 1;
-  }
-  if (request.headers.get("X-Interop-Token") === "typescript-client") {
-    summary.observedCustomHeaders += 1;
-  }
-  return await fetch(request);
-};
+const observingFetch: typeof globalThis.fetch = Object.assign(
+  async (...[input, init]: Parameters<typeof fetch>) => {
+    const request =
+      input instanceof Request
+        ? new Request(input, init)
+        : new Request(String(input), init);
+    if (request.headers.get("Acp-Connection-Id")) {
+      summary.observedConnectionHeaders += 1;
+    }
+    if (request.headers.get("Acp-Session-Id")) {
+      summary.observedSessionHeaders += 1;
+    }
+    if (request.headers.get("X-Interop-Token") === "typescript-client") {
+      summary.observedCustomHeaders += 1;
+    }
+    return await fetch(request);
+  },
+  { preconnect: fetch.preconnect },
+);
 
 function createStream(): {
   readable: ReadableStream;

@@ -1,3 +1,33 @@
+## 0.6.0
+
+Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.0. [Reference SDK](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)
+
+### Added
+
+- Add typed session system prompts for `session/new`, `session/load`, and `session/resume`. Use `SessionBuilder.withSystemPrompt` when the agent advertises support.
+- Add typed subagent capabilities, state and session updates, and session references in tool-call content. Add a typed file path to Markdown plan updates.
+- Serve `AgentApp` over HTTP with server-sent events (SSE) or WebSocket through `AcpHttpServer.bind`. Pass a shared `agent` or a per-connection `createAgent` factory.
+- Add `RequestError.sessionNotFound` with `data.sessionId` and `stopWaitingOnCancel` for callers that want to stop waiting after sending `$/cancel_request`.
+- Test both peer directions over stdio, HTTP with SSE, and WebSocket against the published TypeScript SDK v2.12.0. Keep the v1.5.0 compatibility suite. [TypeScript peer test setup](tool/README.md)
+
+### Changed
+
+- Accept omitted or `null` parameters for `logout` and `session/list`. Normalize explicit `null` lists in session and terminal requests.
+- Reject `fs/read_text_file` requests when `line` or `limit` is outside the unsigned 32-bit integer range. Require `terminal/create` `outputByteLimit` to be a nonnegative integer that fits in a Dart `int`. Invalid inputs return `-32602` when decoded by a request handler.
+- Accept string values for `session/set_config_option` with missing or unrecognized type tags. The `boolean` tag requires a boolean value.
+- Treat `-32002` from `session/close` or `session/delete` as success in the client app and typed client wrappers. The requested final state already holds.
+- Require successful initialization before dispatching other requests when an `AgentApp` registers an initialize handler. `connectWith` ends when the peer closes while the operation is pending.
+- Reject a JSON-RPC batch with one `-32600` response on NDJSON or WebSocket and continue processing messages. The HTTP server replies with `400 Bad Request` and a JSON-RPC error for a batch POST.
+- Apply configurable incoming message and server buffering limits. Use `maxMessageBytes` and `AcpHttpServerLimits` to adapt the defaults to your deployment.
+- Isolate request-scoped HTTP `POST` failures, session SSE conflicts, and session SSE end-of-stream errors so other sessions can continue.
+- Subscribe to a child session's SSE stream when the HTTP client receives a `subagent_update` announcement.
+
+### Compatibility
+
+- The wire protocol version is `1`. Existing Dart connection classes, the `agentFactory` server option, and the earlier experimental v1 bindings remain available.
+- If you implement or override `Connection.sendRequestWithCancellation`, add the optional `stopWaitingOnCancel` named parameter to your implementation.
+- If you implement `AcpStream`, add `send` to support awaited writes. The `AcpStream` constructor uses the writable sink by default.
+
 ## 0.5.0
 
 ### Breaking changes
