@@ -216,6 +216,7 @@ class AgentApp {
   final Map<String, AppRequestHandler> _requests = {};
   final Map<String, AppNotificationHandler> _notifications = {};
   final List<AppConnectHandler> _connectHandlers = [];
+  Future<void>? _initializeWrittenForConnect;
 
   AgentApp onRequest(String method, AppRequestHandler handler) {
     _requests[method] = handler;
@@ -252,6 +253,8 @@ class AgentApp {
   }
 
   AppContext connect(AcpStream stream) {
+    final initializeWritten = _initializeWrittenForConnect;
+    _initializeWrittenForConnect = null;
     final initialize = agentMethods['initialize']!;
     var initialized = false;
     late final AppContext context;
@@ -300,9 +303,7 @@ class AgentApp {
         _connectHandlers,
         context,
         connection,
-        startWhen: stream is InitializingAcpStream
-            ? stream.initializeWritten
-            : null,
+        startWhen: initializeWritten,
       ),
     );
     return context;
@@ -310,6 +311,21 @@ class AgentApp {
 
   Future<T> connectWith<T>(AcpStream stream, AppOperation<T> operation) async =>
       _runWhileConnected(connect(stream), operation);
+}
+
+AppContext connectAgentTransport(
+  AgentApp app,
+  AcpStream stream,
+  Future<void> initializeWritten,
+) {
+  // Scope the handshake to this virtual connect call, including stream wrappers.
+  final previous = app._initializeWrittenForConnect;
+  app._initializeWrittenForConnect = initializeWritten;
+  try {
+    return app.connect(stream);
+  } finally {
+    app._initializeWrittenForConnect = previous;
+  }
 }
 
 /// Client-side app with request and notification handlers.

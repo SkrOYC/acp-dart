@@ -54,6 +54,7 @@ class _HttpAcpStream {
   String? _connectionId;
   Future<void> _writes = Future<void>.value();
   Future<void>? _disposeFuture;
+  Future<void>? _deleteFuture;
   final _closing = Completer<void>();
   bool _closed = false;
 
@@ -122,6 +123,7 @@ class _HttpAcpStream {
     }
     try {
       final response = await _post(message, sessionId: sessionId);
+      _storeCookies(response);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw await _httpError('ACP POST failed', response);
       }
@@ -150,19 +152,29 @@ class _HttpAcpStream {
       throw StateError('ACP HTTP stream first message must be initialize');
     }
     final response = await _post(message);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    final accepted = response.statusCode >= 200 && response.statusCode < 300;
+    if (accepted) {
+      final id = response.headers.value(_connectionHeader);
+      if (id != null && id.isNotEmpty) _connectionId = id;
+    }
+    _storeCookies(response);
+    if (_closed) {
+      _ignoreBody(response);
+      unawaited(_deleteConnection());
+      throw StateError('ACP HTTP stream is closed');
+    }
+    if (!accepted) {
       throw await _httpError('ACP initialize failed', response);
     }
-    final id = response.headers.value(_connectionHeader);
-    if (id == null || id.isEmpty) {
+    if (_connectionId == null) {
       throw const HttpException(
         'Initialize response missing Acp-Connection-Id',
       );
     }
-    _connectionId = id;
     final decoded = jsonDecode(
       await readBoundedAcpText(response, _options.maxMessageBytes),
     );
+    if (_closed) throw StateError('ACP HTTP stream is closed');
     if (decoded is! Map<String, dynamic> ||
         decoded['jsonrpc'] != '2.0' ||
         decoded['id'] != message['id'] ||
@@ -181,9 +193,7 @@ class _HttpAcpStream {
     _setHeaders(request, sessionId);
     request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
     request.write(jsonEncode(message));
-    final response = await request.close();
-    _storeCookies(response);
-    return response;
+    return request.close();
   }
 
   void _setHeaders(HttpClientRequest request, String? sessionId) {
@@ -224,7 +234,7 @@ class _HttpAcpStream {
       final response = await request.close();
       _storeCookies(response);
       if (stream.cancelled) {
-        await response.listen((_) {}).cancel();
+        _ignoreBody(response);
         return;
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -381,8 +391,11 @@ class _HttpAcpStream {
     if (!_readable.isClosed) unawaited(_readable.close());
   }
 
-  Future<void> _deleteConnection() async {
-    if (_connectionId == null) return;
+  Future<void> _deleteConnection() => _connectionId == null
+      ? Future<void>.value()
+      : (_deleteFuture ??= _sendDelete());
+
+  Future<void> _sendDelete() async {
     const timeout = Duration(seconds: 5);
     HttpClient? cleanupClient;
     try {
@@ -453,7 +466,11 @@ class _SseStream {
   bool cancelled = false;
 
   void cancel() {
+    if (cancelled) return;
     cancelled = true;
+    if (!ready.isCompleted) {
+      ready.completeError(StateError('ACP SSE stream is closed'));
+    }
     unawaited(messages?.cancel().catchError((Object _) {}));
   }
 }

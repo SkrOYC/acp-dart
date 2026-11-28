@@ -24,9 +24,9 @@ Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.
 
 ### Fixed
 
-- Run app-backed server connect handlers after the initialize reply. Reject outbound agent messages that arrive ahead of the initialize reply. Close the network connection when the app closes its connection.
+- Run app-backed server connect handlers after the initialize reply, including when a `connect` override wraps the stream. Reject outbound agent messages that arrive ahead of the initialize reply. Close the network connection when the app closes its connection.
 - End active SSE responses cleanly during normal server teardown.
-- Reject awaited HTTP transport writes on fatal errors and after closure. Cancel in-flight HTTP writes before deleting the connection. Strip a UTF-8 byte order mark only at the start of an SSE stream.
+- Reject awaited HTTP transport writes on fatal errors and after closure. Cancel in-flight writes and pending SSE opens before deleting the HTTP connection. Strip a UTF-8 byte order mark only at the start of an SSE stream.
 
 ### Compatibility
 

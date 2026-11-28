@@ -26,17 +26,6 @@ class AcpStream {
   }
 }
 
-class InitializingAcpStream extends AcpStream {
-  final Future<void> initializeWritten;
-
-  InitializingAcpStream({
-    required super.readable,
-    required super.writable,
-    required super.send,
-    required this.initializeWritten,
-  });
-}
-
 /// Creates an ACP stream over newline-delimited JSON byte streams.
 ///
 /// [maxMessageBytes] bounds an incoming line and fails the stream when exceeded.

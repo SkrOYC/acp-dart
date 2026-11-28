@@ -116,6 +116,20 @@ class _HttpPeer {
   }
 }
 
+class _ClosingCookieStore extends MemoryAcpCookieStore {
+  _ClosingCookieStore(this.onCookie);
+
+  final void Function() onCookie;
+
+  @override
+  void store(Iterable<String> setCookieHeaders) {
+    super.store(setCookieHeaders);
+    if (setCookieHeaders.any((header) => header.startsWith('close='))) {
+      onCookie();
+    }
+  }
+}
+
 void main() {
   test(
     'NDJSON enforces a byte limit, excluding CRLF split across chunks',
@@ -415,6 +429,85 @@ void main() {
       await peer.deleted.future.timeout(_timeout);
     },
   );
+
+  for (final closeDuringInitialize in [true, false]) {
+    final responseType = closeDuringInitialize ? 'initialize' : 'session SSE';
+    test('closing on $responseType headers settles the active write', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final deletes = <(String?, String?)>[];
+      var posts = 0;
+      server.listen((request) async {
+        final response = request.response;
+        response.done.ignore();
+        if (request.method == 'POST') {
+          posts++;
+          final message =
+              jsonDecode(await utf8.decoder.bind(request).join())
+                  as Map<String, dynamic>;
+          response.headers.set('Acp-Connection-Id', 'issued-connection');
+          if (closeDuringInitialize) {
+            response.headers.add(HttpHeaders.setCookieHeader, 'close=1');
+          }
+          response.write(
+            jsonEncode(_result(message['id'], {'protocolVersion': 1})),
+          );
+        } else if (request.method == 'GET') {
+          if (request.headers.value('Acp-Session-Id') == 'session-1') {
+            response.headers.add(HttpHeaders.setCookieHeader, 'close=1');
+          }
+          response.headers.contentType = ContentType('text', 'event-stream');
+          response.write(': ready\n\n');
+          await response.flush();
+          return;
+        } else if (request.method == 'DELETE') {
+          deletes.add((
+            request.headers.value('Acp-Connection-Id'),
+            request.headers.value(HttpHeaders.cookieHeader),
+          ));
+        }
+        await response.close();
+      });
+
+      final closedByCookie = Completer<void>();
+      late StreamSubscription<Map<String, dynamic>> subscription;
+      final stream = createHttpStream(
+        'http://${server.address.address}:${server.port}',
+        options: HttpStreamOptions(
+          cookieStore: _ClosingCookieStore(
+            () => closedByCookie.complete(subscription.cancel()),
+          ),
+        ),
+      );
+      addTearDown(stream.writable.close);
+      final received = <Map<String, dynamic>>[];
+      final initialized = Completer<void>();
+      subscription = stream.readable.listen((message) {
+        received.add(message);
+        if (!initialized.isCompleted) initialized.complete();
+      });
+      addTearDown(subscription.cancel);
+
+      final initialize = stream.send(_request(1, 'initialize', {}));
+      if (!closeDuringInitialize) {
+        await initialize.timeout(_timeout);
+        await initialized.future.timeout(_timeout);
+      }
+      final pending = closeDuringInitialize
+          ? initialize
+          : stream.send(
+              _request(2, 'session/prompt', {
+                'sessionId': 'session-1',
+                'prompt': [],
+              }),
+            );
+      await expectLater(pending.timeout(_timeout), throwsStateError);
+      await closedByCookie.future.timeout(_timeout);
+      expect(deletes, [('issued-connection', 'close=1')]);
+      expect(posts, 1);
+      expect(received, hasLength(closeDuringInitialize ? 0 : 1));
+    });
+  }
 
   test(
     'HTTP server rejects both declared and streamed oversized bodies',

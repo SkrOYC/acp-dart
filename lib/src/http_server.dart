@@ -13,7 +13,7 @@ const _connectionHeader = 'Acp-Connection-Id';
 const _sessionHeader = 'Acp-Session-Id';
 
 typedef AcpAgentFactory = Agent Function(AgentSideConnection connection);
-typedef _ConnectAgent = AppContext? Function(AcpStream);
+typedef _ConnectAgent = AppContext? Function(AcpStream, Future<void>);
 
 /// Limits for an [AcpHttpServer].
 class AcpHttpServerLimits {
@@ -97,12 +97,16 @@ class AcpHttpServer {
     }
     limits._validate();
     final server = await HttpServer.bind(address, port);
-    return AcpHttpServer._(server, (stream) {
+    return AcpHttpServer._(server, (stream, initializeWritten) {
       if (agentFactory != null) {
         AgentSideConnection(agentFactory, stream);
         return null;
       }
-      return (agent ?? createAgent!()).connect(stream);
+      return connectAgentTransport(
+        agent ?? createAgent!(),
+        stream,
+        initializeWritten,
+      );
     }, limits);
   }
 
@@ -581,12 +585,12 @@ class _HttpConnection {
 
   void start(_ConnectAgent connect) {
     final app = _app = connect(
-      InitializingAcpStream(
+      AcpStream(
         readable: inbound.stream,
         writable: _outgoing.sink,
         send: _send,
-        initializeWritten: _initializeWritten.future,
       ),
+      _initializeWritten.future,
     );
     if (app != null) unawaited(app.closed.then((_) => _handleAgentClosed()));
   }
