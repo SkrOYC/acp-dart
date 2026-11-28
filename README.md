@@ -58,6 +58,8 @@ Unknown session-update variants retain their raw JSON. Dart also retains `sessio
 
 `createHttpStream` opens a Streamable HTTP client with connection and session SSE streams. `createWebSocketStream` opens a WebSocket client. `AcpHttpServer.bind` hosts both transports on the Dart VM. Pass an `AgentApp` as `agent`, a per-connection app factory as `createAgent`, or an `AcpAgentFactory` as `agentFactory`.
 
+On the server, `onConnect` handlers start after the initialize reply. If your `AgentApp.connect` override wraps the stream, pass `send: stream.send` to the wrapper to preserve awaited writes and the server startup gate.
+
 Incoming NDJSON lines, HTTP client messages, and WebSocket client messages have a default size limit of 32 MiB. Set `maxMessageBytes` to change the limit. Dart checks WebSocket messages after reassembly. For NDJSON, set `maxLineBytes` to discard oversized lines and continue.
 
 `AcpHttpServerLimits` configures the server's request sizes and per-connection buffering. The default HTTP `POST` body limit is 16 MiB. The default backpressure threshold for queued HTTP output is 64 MiB per connection. Await `notify` and other app sends to let the server pause the producer. Request-scoped HTTP `POST` failures, session SSE conflicts, and session SSE end-of-stream errors reject affected requests. Other sessions on the same connection can continue.

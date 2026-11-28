@@ -79,11 +79,17 @@ class _HttpPeer {
 }
 
 class _Startup {
-  _Startup({bool delegate = false, void Function()? beforeConnect})
-    : app = _DecoratingAgent(
-        delegate: delegate ? agent() : null,
-        beforeConnect: beforeConnect,
-      ) {
+  _Startup({
+    bool delegate = false,
+    bool wrapContext = false,
+    bool lazyInput = false,
+    void Function()? beforeConnect,
+  }) : app = _DecoratingAgent(
+         delegate: delegate ? agent() : null,
+         wrapContext: wrapContext,
+         lazyInput: lazyInput,
+         beforeConnect: beforeConnect,
+       ) {
     (app.delegate ?? app)
         .onRequest('initialize', (_, _) async {
           initializing.complete();
@@ -117,10 +123,19 @@ class _Startup {
 }
 
 class _DecoratingAgent extends AgentApp {
-  _DecoratingAgent({this.delegate, this.beforeConnect});
+  _DecoratingAgent({
+    this.delegate,
+    this.beforeConnect,
+    this.afterConnect,
+    this.wrapContext = false,
+    this.lazyInput = false,
+  });
 
   final AgentApp? delegate;
   final void Function()? beforeConnect;
+  final void Function(AppContext)? afterConnect;
+  final bool wrapContext;
+  final bool lazyInput;
   int connectCalls = 0;
   bool rejectNextConnect = false;
   final incomingMethods = <String>[];
@@ -133,18 +148,104 @@ class _DecoratingAgent extends AgentApp {
       throw StateError('Connect override rejected the connection');
     }
     beforeConnect?.call();
+    final readable = stream.readable.map((message) {
+      if (message['method'] case final String method) {
+        incomingMethods.add(method);
+      }
+      return message;
+    });
     final decorated = AcpStream(
-      readable: stream.readable.map((message) {
-        if (message['method'] case final String method) {
-          incomingMethods.add(method);
-        }
-        return message;
-      }),
-      writable: stream.writable,
-      send: stream.send,
+      readable: lazyInput
+          ? _relay(readable)
+          : (wrapContext ? readable.asBroadcastStream() : readable),
+      writable: wrapContext ? _SinkWrapper(stream.writable) : stream.writable,
+      send: lazyInput && wrapContext
+          ? stream.send
+          : (message) => stream.send(message),
     );
-    return delegate?.connect(decorated) ?? super.connect(decorated);
+    final context = delegate?.connect(decorated) ?? super.connect(decorated);
+    afterConnect?.call(context);
+    return wrapContext ? _ContextWrapper(context) : context;
   }
+}
+
+Stream<T> _relay<T>(Stream<T> source) async* {
+  yield* source;
+}
+
+class _SinkWrapper<T> implements StreamSink<T> {
+  final StreamSink<T> _delegate;
+
+  _SinkWrapper(this._delegate);
+
+  @override
+  void add(T event) => _delegate.add(event);
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) =>
+      _delegate.addError(error, stackTrace);
+
+  @override
+  Future<void> addStream(Stream<T> stream) => _delegate.addStream(stream);
+
+  @override
+  Future<void> close() => _delegate.close();
+
+  @override
+  Future<void> get done => _delegate.done;
+}
+
+class _ContextWrapper implements AppContext {
+  final AppContext _delegate;
+
+  _ContextWrapper(this._delegate);
+
+  @override
+  Future<void> get ready => _delegate.ready;
+
+  @override
+  Future<void> get closed async => await _delegate.closed;
+
+  @override
+  bool get isClosed => _delegate.isClosed;
+
+  @override
+  Object? get closeReason => _delegate.closeReason;
+
+  @override
+  Object? get requestId => _delegate.requestId;
+
+  @override
+  bool get isCancelled => _delegate.isCancelled;
+
+  @override
+  Future<void>? get cancelled => _delegate.cancelled;
+
+  @override
+  Object? get cancelReason => _delegate.cancelReason;
+
+  @override
+  void close([Object? error]) => _delegate.close(error);
+
+  @override
+  Future<T> request<T>(
+    String method, {
+    dynamic params,
+    Future<void>? cancellation,
+    bool stopWaitingOnCancel = false,
+  }) => _delegate.request<T>(
+    method,
+    params: params,
+    cancellation: cancellation,
+    stopWaitingOnCancel: stopWaitingOnCancel,
+  );
+
+  @override
+  Future<void> notify(String method, [dynamic params]) =>
+      _delegate.notify(method, params);
+
+  @override
+  SessionBuilder buildSession(String cwd) => _delegate.buildSession(cwd);
 }
 
 class _HandshakeAgent extends AgentApp {
@@ -176,20 +277,34 @@ Stream<Map<String, dynamic>> _sseMessages(HttpClientResponse response) => utf8
     .map((line) => jsonDecode(line.substring(6)) as Map<String, dynamic>);
 
 void main() {
-  for (final (useFactory, delegate) in [
-    (false, false),
-    (true, false),
-    (false, true),
-    (true, true),
+  for (final (useFactory, delegate, wrapContext, lazyInput) in [
+    (false, false, false, false),
+    (true, false, false, false),
+    (false, true, false, false),
+    (true, true, false, false),
+    (false, false, true, false),
+    (true, true, true, false),
+    (false, false, false, true),
+    (true, true, false, true),
+    (false, true, true, true),
+    (true, false, true, true),
   ]) {
     final binding = useFactory ? 'createAgent' : 'agent';
-    final override = delegate
-        ? 'delegates a wrapped stream'
-        : 'wraps its stream';
+    final input = delegate ? 'delegates a wrapped stream' : 'wraps its stream';
+    final override = switch ((wrapContext, lazyInput)) {
+      (true, true) => '$input with a lazy input relay and forwards send',
+      (true, false) => '$input and wraps the output and context',
+      (false, true) => '$input with a lazy input relay',
+      _ => input,
+    };
     test(
       'HTTP $binding binding preserves startup for an app that $override',
       () async {
-        final startup = _Startup(delegate: delegate);
+        final startup = _Startup(
+          delegate: delegate,
+          wrapContext: wrapContext,
+          lazyInput: lazyInput,
+        );
         final peer = _HttpPeer(
           await _serve(startup.app, useFactory: useFactory),
         );
@@ -231,7 +346,11 @@ void main() {
     test(
       'WebSocket $binding binding preserves startup for an app that $override',
       () async {
-        final startup = _Startup(delegate: delegate);
+        final startup = _Startup(
+          delegate: delegate,
+          wrapContext: wrapContext,
+          lazyInput: lazyInput,
+        );
         final server = await _serve(startup.app, useFactory: useFactory);
         final socket = await WebSocket.connect(_uri(server, 'ws').toString());
         addTearDown(socket.close);
@@ -266,7 +385,7 @@ void main() {
   }
 
   test(
-    'only the connection returned by the override waits for initialize',
+    'a direct connection opened by an override starts during the handshake',
     () async {
       final directInput = StreamController<Map<String, dynamic>>();
       final directOutput = StreamController<Map<String, dynamic>>();
@@ -300,6 +419,78 @@ void main() {
       expect(response['result'], {'protocolVersion': 1});
     },
   );
+
+  for (final webSocket in [false, true]) {
+    final transport = webSocket ? 'WebSocket' : 'HTTP';
+    test(
+      '$transport override failure leaves a direct connection running',
+      () async {
+        final directInput = StreamController<Map<String, dynamic>>();
+        final directOutput = StreamController<Map<String, dynamic>>();
+        final messages = StreamIterator(directOutput.stream);
+        final firstMessage = messages.moveNext();
+        final directApp = agent().onConnect(
+          (context) => context.notify('_direct'),
+        );
+        AppContext? direct;
+        AppContext? network;
+        var networkStarts = 0;
+        addTearDown(() async {
+          direct?.close();
+          network?.close();
+          await messages.cancel();
+          if (direct != null) await directInput.close();
+          await directOutput.close();
+        });
+        final app =
+            _DecoratingAgent(
+              beforeConnect: () {
+                direct = directApp.connect(
+                  AcpStream(
+                    readable: directInput.stream,
+                    writable: directOutput.sink,
+                  ),
+                );
+              },
+              afterConnect: (context) {
+                network = context;
+                throw StateError(
+                  'Override failed after opening both connections',
+                );
+              },
+            ).onConnect((_) {
+              networkStarts++;
+            });
+        final server = await _serve(app, useFactory: webSocket);
+        if (webSocket) {
+          await expectLater(
+            WebSocket.connect(_uri(server, 'ws').toString()).timeout(_timeout),
+            throwsA(isA<WebSocketException>()),
+          );
+        } else {
+          final response = await _HttpPeer(
+            server,
+          ).request('POST', message: _initialize);
+          expect(response.statusCode, HttpStatus.internalServerError);
+          await response.drain<void>().timeout(_timeout);
+        }
+
+        await expectLater(
+          network!.ready.timeout(_timeout),
+          throwsA(isNot(isA<TimeoutException>())),
+        );
+        await network!.closed.timeout(_timeout);
+        expect(networkStarts, 0);
+        await direct!.ready.timeout(_timeout);
+        expect(await firstMessage.timeout(_timeout), isTrue);
+        expect(messages.current['method'], '_direct');
+        expect(direct!.isClosed, isFalse);
+        await direct!.notify('_still_connected').timeout(_timeout);
+        expect(await messages.moveNext().timeout(_timeout), isTrue);
+        expect(messages.current['method'], '_still_connected');
+      },
+    );
+  }
 
   test(
     'a reused app starts direct connections during a network handshake',
