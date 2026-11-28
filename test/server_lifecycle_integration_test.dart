@@ -97,7 +97,7 @@ class _Startup {
     });
   }
 
-  final app = _CountingAgent();
+  final app = _DecoratingAgent();
   final initializing = Completer<void>();
   final allowInitialize = Completer<void>();
   final started = Completer<AppContext>();
@@ -106,18 +106,36 @@ class _Startup {
   Future<void> releaseHandshake() async {
     await initializing.future.timeout(_timeout);
     expect(app.connectCalls, 1);
+    expect(app.incomingMethods, ['initialize']);
     expect(started.isCompleted, isFalse);
     allowInitialize.complete();
   }
 }
 
-class _CountingAgent extends AgentApp {
+class _DecoratingAgent extends AgentApp {
   int connectCalls = 0;
+  bool rejectNextConnect = false;
+  final incomingMethods = <String>[];
 
   @override
   AppContext connect(AcpStream stream) {
     connectCalls++;
-    return super.connect(stream);
+    if (rejectNextConnect) {
+      rejectNextConnect = false;
+      throw StateError('Connect override rejected the connection');
+    }
+    return super.connect(
+      AcpStream(
+        readable: stream.readable.map((message) {
+          if (message['method'] case final String method) {
+            incomingMethods.add(method);
+          }
+          return message;
+        }),
+        writable: stream.writable,
+        send: stream.send,
+      ),
+    );
   }
 }
 
@@ -150,74 +168,137 @@ Stream<Map<String, dynamic>> _sseMessages(HttpClientResponse response) => utf8
     .map((line) => jsonDecode(line.substring(6)) as Map<String, dynamic>);
 
 void main() {
+  for (final useFactory in [false, true]) {
+    final binding = useFactory ? 'createAgent' : 'agent';
+    test(
+      'HTTP $binding binding preserves startup for an app that wraps its stream',
+      () async {
+        final startup = _Startup();
+        final peer = _HttpPeer(
+          await _serve(startup.app, useFactory: useFactory),
+        );
+        final initialized = peer.initialize();
+        await startup.releaseHandshake();
+        final (connectionId, initializeResult) = await initialized;
+        expect(initializeResult['result'], {'protocolVersion': 1});
+
+        final eventsResponse = await peer.request(
+          'GET',
+          connectionId: connectionId,
+        );
+        expect(eventsResponse.statusCode, HttpStatus.ok);
+        final messages = StreamIterator(_sseMessages(eventsResponse));
+        addTearDown(messages.cancel);
+        expect(await messages.moveNext().timeout(_timeout), isTrue);
+        expect(messages.current['method'], '_ready');
+        expect(await messages.moveNext().timeout(_timeout), isTrue);
+        expect(messages.current['method'], '_startup_callback');
+        final accepted = await peer.request(
+          'POST',
+          connectionId: connectionId,
+          message: _callbackReply(messages.current),
+        );
+        expect(accepted.statusCode, HttpStatus.accepted);
+        await accepted.drain<void>().timeout(_timeout);
+        expect(await startup.callback.future.timeout(_timeout), {
+          'received': true,
+        });
+
+        final context = await startup.started.future.timeout(_timeout);
+        await context.ready.timeout(_timeout);
+        context.close();
+        expect(await messages.moveNext().timeout(_timeout), isFalse);
+        await peer.expectClosed(connectionId);
+      },
+    );
+
+    test(
+      'WebSocket $binding binding preserves startup for an app that wraps its stream',
+      () async {
+        final startup = _Startup();
+        final server = await _serve(startup.app, useFactory: useFactory);
+        final socket = await WebSocket.connect(_uri(server, 'ws').toString());
+        addTearDown(socket.close);
+        final messages = StreamIterator(
+          socket.map(
+            (data) => jsonDecode(data as String) as Map<String, dynamic>,
+          ),
+        );
+        addTearDown(messages.cancel);
+        expect(startup.started.isCompleted, isFalse);
+        socket.add(jsonEncode(_initialize));
+        await startup.releaseHandshake();
+
+        expect(await messages.moveNext().timeout(_timeout), isTrue);
+        expect(messages.current['result'], {'protocolVersion': 1});
+        expect(await messages.moveNext().timeout(_timeout), isTrue);
+        expect(messages.current['method'], '_ready');
+        expect(await messages.moveNext().timeout(_timeout), isTrue);
+        expect(messages.current['method'], '_startup_callback');
+        socket.add(jsonEncode(_callbackReply(messages.current)));
+        expect(await startup.callback.future.timeout(_timeout), {
+          'received': true,
+        });
+
+        final context = await startup.started.future.timeout(_timeout);
+        await context.ready.timeout(_timeout);
+        context.close();
+        expect(await messages.moveNext().timeout(_timeout), isFalse);
+        expect(socket.closeCode, WebSocketStatus.goingAway);
+      },
+    );
+  }
+
   test(
-    'HTTP onConnect runs after initialize and can request the client',
+    'a reused app starts direct connections during a network handshake',
     () async {
-      final startup = _Startup();
-      final peer = _HttpPeer(await _serve(startup.app));
-      final initialized = peer.initialize();
-      await startup.releaseHandshake();
-      final (connectionId, initializeResult) = await initialized;
-      expect(initializeResult['result'], {'protocolVersion': 1});
-
-      final eventsResponse = await peer.request(
-        'GET',
-        connectionId: connectionId,
-      );
-      expect(eventsResponse.statusCode, HttpStatus.ok);
-      final messages = StreamIterator(_sseMessages(eventsResponse));
-      addTearDown(messages.cancel);
-      expect(await messages.moveNext().timeout(_timeout), isTrue);
-      expect(messages.current['method'], '_ready');
-      expect(await messages.moveNext().timeout(_timeout), isTrue);
-      expect(messages.current['method'], '_startup_callback');
-      final accepted = await peer.request(
-        'POST',
-        connectionId: connectionId,
-        message: _callbackReply(messages.current),
-      );
-      expect(accepted.statusCode, HttpStatus.accepted);
-      await accepted.drain<void>().timeout(_timeout);
-      expect(await startup.callback.future.timeout(_timeout), {
-        'received': true,
+      final entered = Completer<void>();
+      final allowInitialize = Completer<void>();
+      addTearDown(() {
+        if (!allowInitialize.isCompleted) allowInitialize.complete();
       });
+      final app = _DecoratingAgent()..rejectNextConnect = true;
+      app
+          .onRequest('initialize', (_, _) async {
+            entered.complete();
+            await allowInitialize.future;
+            return {'protocolVersion': 1};
+          })
+          .onConnect((context) => context.notify('_ready'));
+      final peer = _HttpPeer(await _serve(app));
+      final rejected = await peer.request('POST', message: _initialize);
+      expect(rejected.statusCode, HttpStatus.internalServerError);
+      await rejected.drain<void>().timeout(_timeout);
 
-      final context = await startup.started.future.timeout(_timeout);
-      await context.ready.timeout(_timeout);
-      context.close();
-      expect(await messages.moveNext().timeout(_timeout), isFalse);
-      await peer.expectClosed(connectionId);
+      final network = peer.initialize();
+      await entered.future.timeout(_timeout);
+      final incoming = StreamController<Map<String, dynamic>>();
+      final outgoing = StreamController<Map<String, dynamic>>();
+      final directMessage = outgoing.stream.first;
+      final direct = app.connect(
+        AcpStream(readable: incoming.stream, writable: outgoing.sink),
+      );
+      addTearDown(() async {
+        direct.close();
+        await incoming.close();
+        await outgoing.close();
+      });
+      await direct.ready.timeout(_timeout);
+      expect(
+        await directMessage.timeout(_timeout),
+        containsPair('method', '_ready'),
+      );
+
+      allowInitialize.complete();
+      final (connectionId, _) = await network;
+      final events = await peer.request('GET', connectionId: connectionId);
+      expect(
+        await _sseMessages(events).first.timeout(_timeout),
+        containsPair('method', '_ready'),
+      );
+      expect(app.connectCalls, 3);
     },
   );
-
-  test('WebSocket initialize reply precedes onConnect traffic', () async {
-    final startup = _Startup();
-    final server = await _serve(startup.app, useFactory: true);
-    final socket = await WebSocket.connect(_uri(server, 'ws').toString());
-    addTearDown(socket.close);
-    final messages = StreamIterator(
-      socket.map((data) => jsonDecode(data as String) as Map<String, dynamic>),
-    );
-    addTearDown(messages.cancel);
-    expect(startup.started.isCompleted, isFalse);
-    socket.add(jsonEncode(_initialize));
-    await startup.releaseHandshake();
-
-    expect(await messages.moveNext().timeout(_timeout), isTrue);
-    expect(messages.current['result'], {'protocolVersion': 1});
-    expect(await messages.moveNext().timeout(_timeout), isTrue);
-    expect(messages.current['method'], '_ready');
-    expect(await messages.moveNext().timeout(_timeout), isTrue);
-    expect(messages.current['method'], '_startup_callback');
-    socket.add(jsonEncode(_callbackReply(messages.current)));
-    expect(await startup.callback.future.timeout(_timeout), {'received': true});
-
-    final context = await startup.started.future.timeout(_timeout);
-    await context.ready.timeout(_timeout);
-    context.close();
-    expect(await messages.moveNext().timeout(_timeout), isFalse);
-    expect(socket.closeCode, WebSocketStatus.goingAway);
-  });
 
   final initializeFailures =
       <String, FutureOr<void> Function(AppContext, AcpStream)>{
