@@ -16,10 +16,12 @@ The peers communicate through subprocess pipes or loopback sockets.
 | Transport | TypeScript client to Dart agent | Dart client to TypeScript agent |
 | --- | --- | --- |
 | Standard I/O (stdio) | Example agent and typed agent covering updates, cancellation, system prompts, and optional requests | Stable session lifecycle, capabilities, client callbacks, and concurrent prompts |
-| Streamable HTTP with server-sent events (SSE) | Dart HTTP server | Official TypeScript `AcpServer` |
-| WebSocket | Dart WebSocket server | Official TypeScript `AcpServer` |
+| Streamable HTTP with server-sent events (SSE) | Dart HTTP server with both app binding options and the legacy factory | Official TypeScript `AcpServer`, including child-session SSE |
+| WebSocket | Dart WebSocket server with both app binding options and the legacy factory | Official TypeScript `AcpServer` |
 
-The suite exercises every stable v1 method across the peer scenarios. It checks initialization, capability-gated system prompts, subagent and plan updates, session lifecycle, file and terminal callbacks, form and URL elicitation, and both cancellation methods. The transport scenarios also check malformed inputs, concurrent sessions, routing, closure, and reconnects.
+The suite exercises every stable v1 method across the peer scenarios. It checks initialization, capability-gated system prompts, subagent and plan updates, session lifecycle, file and terminal callbacks, form and URL elicitation, and both cancellation methods. The transport scenarios also check app startup requests and notifications, malformed inputs, concurrent sessions, routing, closure, and reconnects.
+
+Child-scoped updates to the TypeScript client are covered over WebSocket. Use WebSocket or stdio for unsolicited child updates to that client. On HTTP, TypeScript v2.12.0 opens session SSE streams from response session IDs. [TypeScript HTTP session subscription](https://github.com/agentclientprotocol/typescript-sdk/blob/v2.12.0/src/transports/http-stream.ts#L504-L516)
 
 To type-check the TypeScript harnesses, run `bun run --cwd tool/typescript_peer typecheck`.
 

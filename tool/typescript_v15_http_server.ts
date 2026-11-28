@@ -33,8 +33,6 @@ const {
   node: { createNodeHttpHandler },
 } = await loadPeerSdk();
 
-const sessions = new Set<string>();
-const sessionCancels = new Map<string, Deferred>();
 const permissionOutcomes: string[] = [];
 const requestCounts = {
   cookie: 0,
@@ -88,102 +86,126 @@ function abortPromise(signal: AbortSignal): Promise<void> {
   });
 }
 
-const agent = acp
-  .agent({ name: "typescript-v1.5-stress-agent" })
-  .onRequest(acp.methods.agent.initialize, () => {
-    requestCounts.initialize += 1;
-    return {
-      protocolVersion: acp.PROTOCOL_VERSION,
-      agentCapabilities: { loadSession: false },
-      authMethods: [],
-    };
-  })
-  .onRequest(acp.methods.agent.session.new, () => {
-    nextSession += 1;
-    const sessionId = `ts-session-${nextSession}`;
-    sessions.add(sessionId);
-    return { sessionId };
-  })
-  .onRequest(
-    acp.methods.agent.session.prompt,
-    async (context: RequestContext<PromptParams>) => {
-      requestCounts.prompt += 1;
-      const { sessionId } = context.params;
-      if (!sessions.has(sessionId)) {
-        throw acp.RequestError.resourceNotFound(sessionId);
-      }
+function createAgent() {
+  const sessions = new Set<string>();
+  const sessionCancels = new Map<string, Deferred>();
+  let supportsSubagents = false;
+  return acp
+    .agent({ name: "typescript-v1.5-stress-agent" })
+    .onRequest(acp.methods.agent.initialize, ({ params }) => {
+      requestCounts.initialize += 1;
+      supportsSubagents = params.clientCapabilities?.subagents != null;
+      return {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        agentCapabilities: { loadSession: false },
+        authMethods: [],
+      };
+    })
+    .onRequest(acp.methods.agent.session.new, () => {
+      nextSession += 1;
+      const sessionId = `ts-session-${nextSession}`;
+      sessions.add(sessionId);
+      return { sessionId };
+    })
+    .onRequest(
+      acp.methods.agent.session.prompt,
+      async (context: RequestContext<PromptParams>) => {
+        requestCounts.prompt += 1;
+        const { sessionId } = context.params;
+        if (!sessions.has(sessionId)) {
+          throw acp.RequestError.resourceNotFound(sessionId);
+        }
 
-      const text = promptText(context.params);
-      if (text === "cancel-with-session") {
-        const cancellation = deferred();
-        sessionCancels.set(sessionId, cancellation);
-        await cancellation.promise;
-        sessionCancels.delete(sessionId);
-        return { stopReason: "cancelled" };
-      }
-      if (text === "cancel-with-request") {
-        await abortPromise(context.signal);
-        return { stopReason: "cancelled" };
-      }
+        const text = promptText(context.params);
+        if (text === "cancel-with-session") {
+          const cancellation = deferred();
+          sessionCancels.set(sessionId, cancellation);
+          await cancellation.promise;
+          sessionCancels.delete(sessionId);
+          return { stopReason: "cancelled" };
+        }
+        if (text === "cancel-with-request") {
+          await abortPromise(context.signal);
+          return { stopReason: "cancelled" };
+        }
+        if (text === "announce-subagent" && supportsSubagents) {
+          const childSessionId = `${sessionId}-child`;
+          await context.client.notify(acp.methods.client.session.update, {
+            sessionId,
+            update: {
+              sessionUpdate: "subagent_update",
+              sessionId: childSessionId,
+            },
+          });
+          await context.client.notify(acp.methods.client.session.update, {
+            sessionId: childSessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "child-scoped update" },
+            },
+          });
+          return { stopReason: "end_turn" };
+        }
 
-      await context.client.notify(acp.methods.client.session.update, {
-        sessionId,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: `${text}:first` },
-        },
-      });
-      const permission = await context.client.request<{
-        outcome: { outcome: string; optionId?: string };
-      }>(acp.methods.client.session.requestPermission, {
-        sessionId,
-        toolCall: { toolCallId: `${text}-${sessionId}`, title: "Read file" },
-        options: [
-          { kind: "allow_once", name: "Allow once", optionId: "allow" },
-          { kind: "reject_once", name: "Reject once", optionId: "reject" },
-        ],
-      });
-      requestCounts.permission += 1;
-      permissionOutcomes.push(
-        permission.outcome.outcome === "selected"
-          ? (permission.outcome.optionId ?? "missing")
-          : permission.outcome.outcome,
-      );
-      const file = await context.client.request<{ content: string }>(
-        acp.methods.client.fs.readTextFile,
-        { sessionId, path: "/virtual/project.txt", line: 1, limit: 20 },
-      );
-      requestCounts.fileRead += 1;
-      await context.client.notify(acp.methods.client.session.update, {
-        sessionId,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: {
-            type: "text",
-            text: `${text}:second:${permission.outcome.optionId}:${file.content}`,
+        await context.client.notify(acp.methods.client.session.update, {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: `${text}:first` },
           },
-        },
-      });
-      return { stopReason: "end_turn" };
-    },
-  )
-  .onNotification(
-    acp.methods.agent.session.cancel,
-    (context: { readonly params: CancelParams }) => {
-      requestCounts.sessionCancel += 1;
-      sessionCancels.get(context.params.sessionId)?.resolve();
-    },
-  );
+        });
+        const permission = await context.client.request<{
+          outcome: { outcome: string; optionId?: string };
+        }>(acp.methods.client.session.requestPermission, {
+          sessionId,
+          toolCall: { toolCallId: `${text}-${sessionId}`, title: "Read file" },
+          options: [
+            { kind: "allow_once", name: "Allow once", optionId: "allow" },
+            { kind: "reject_once", name: "Reject once", optionId: "reject" },
+          ],
+        });
+        requestCounts.permission += 1;
+        permissionOutcomes.push(
+          permission.outcome.outcome === "selected"
+            ? (permission.outcome.optionId ?? "missing")
+            : permission.outcome.outcome,
+        );
+        const file = await context.client.request<{ content: string }>(
+          acp.methods.client.fs.readTextFile,
+          { sessionId, path: "/virtual/project.txt", line: 1, limit: 20 },
+        );
+        requestCounts.fileRead += 1;
+        await context.client.notify(acp.methods.client.session.update, {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: `${text}:second:${permission.outcome.optionId}:${file.content}`,
+            },
+          },
+        });
+        return { stopReason: "end_turn" };
+      },
+    )
+    .onNotification(
+      acp.methods.agent.session.cancel,
+      (context: { readonly params: CancelParams }) => {
+        requestCounts.sessionCancel += 1;
+        sessionCancels.get(context.params.sessionId)?.resolve();
+      },
+    );
+}
 
 if (process.env.ACP_INTEROP_TRANSPORT === "stdio") {
   const stream = acp.ndJsonStream(
     Writable.toWeb(process.stdout),
     Readable.toWeb(process.stdin),
   );
-  const connection = agent.connect(stream);
+  const connection = createAgent().connect(stream);
   await connection.closed;
 } else {
-  const acpServer = new AcpServer({ agent });
+  const acpServer = new AcpServer({ createAgent });
   const acpHandler = createNodeHttpHandler(acpServer);
   const httpServer = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;

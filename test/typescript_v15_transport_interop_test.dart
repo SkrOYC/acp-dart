@@ -421,6 +421,69 @@ void main() {
   for (final peer in typeScriptPeers) {
     _registerTransportTests(peer);
   }
+  test(
+    'Dart follows a child session announced by the TypeScript 2.12.0 HTTP server',
+    () async {
+      const timeout = Duration(seconds: 10);
+      final server = await _startTool('tool/typescript_v15_http_server.ts', {
+        ...publishedTypeScriptPeer.environment,
+        'ACP_INTEROP_TRANSPORT': 'http',
+      });
+      addTearDown(server.stop);
+      final listening = await server.lines.moveNext().timeout(timeout);
+      if (!listening) fail('Peer did not start: ${await server.stderr}');
+      final ready = _map(jsonDecode(server.lines.current));
+      final endpoint = ready['url'] as String;
+      final notifications = StreamController<SessionNotification>();
+      final received = StreamIterator(notifications.stream);
+      final firstUpdate = received.moveNext();
+      addTearDown(() async {
+        await received.cancel();
+        await notifications.close();
+      });
+      final app = client().onNotificationParsed<SessionNotification>(
+        method: 'session/update',
+        parse: (params) => SessionNotification.fromJson(_map(params)),
+        handler: (params, _) => notifications.add(params),
+      );
+      await app.connectWith(createHttpStream(endpoint), (context) async {
+        await context
+            .request(
+              'initialize',
+              params: InitializeRequest(
+                protocolVersion: acpProtocolVersion,
+                clientCapabilities: ClientCapabilities(
+                  subagents: const SubagentCapabilities(),
+                ),
+              ),
+            )
+            .timeout(timeout);
+        final session = await context.buildSession('/interop').start();
+        try {
+          expect(
+            (await session.prompt('announce-subagent').timeout(timeout))
+                .stopReason,
+            StopReason.endTurn,
+          );
+          expect(await firstUpdate.timeout(timeout), isTrue);
+          expect(received.current.sessionId, session.sessionId);
+          final announced = received.current.update as SubagentUpdate;
+          expect(announced.sessionId, '${session.sessionId}-child');
+          expect(await received.moveNext().timeout(timeout), isTrue);
+          expect(received.current.sessionId, announced.sessionId);
+          final childUpdate =
+              received.current.update as AgentMessageChunkSessionUpdate;
+          expect(
+            (childUpdate.content as TextContentBlock).text,
+            'child-scoped update',
+          );
+        } finally {
+          await session.dispose();
+        }
+      });
+    },
+    skip: publishedTypeScriptPeer.skipReason,
+  );
 
   test(
     'Dart client interoperates with official TypeScript 2.12.0 stdio agent',

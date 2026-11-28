@@ -56,14 +56,18 @@ class _HttpAcpStream {
   Future<void>? _disposeFuture;
   final _closing = Completer<void>();
   bool _closed = false;
+  bool _writableClosed = false;
 
   _HttpAcpStream(String url, this._options)
     : _uri = Uri.parse(url),
       _cookieStore = _options.cookieStore ?? MemoryAcpCookieStore() {
     _writable.stream.listen(
-      (message) => unawaited(_enqueueWrite(message)),
+      (message) => _enqueueWrite(message).ignore(),
       onError: (Object error, StackTrace stack) => _fail(error, stack),
-      onDone: () => unawaited(_closeAfterWrites()),
+      onDone: () {
+        _writableClosed = true;
+        unawaited(_closeAfterWrites());
+      },
     );
     _readable.onCancel = _close;
   }
@@ -75,14 +79,16 @@ class _HttpAcpStream {
   );
 
   Future<void> _enqueueWrite(Map<String, dynamic> message) {
-    _writes = _writes
-        .then((_) => _write(message))
-        .catchError((Object error, StackTrace stack) => _fail(error, stack));
-    return _writes;
+    if (_closed || _writableClosed) {
+      return Future<void>.error(StateError('ACP HTTP stream is closed'));
+    }
+    final write = _writes.then((_) => _write(message));
+    _writes = write.catchError(_fail);
+    return write;
   }
 
   Future<void> _write(Map<String, dynamic> message) async {
-    if (_closed) return;
+    if (_closed) throw StateError('ACP HTTP stream is closed');
     if (_connectionId == null) {
       await _initialize(message);
       return;
@@ -466,6 +472,9 @@ Stream<Map<String, dynamic>> _readSseMessages(
     if (!hasData) return null;
     hasData = false;
     final bytes = event.takeBytes();
+    // Dart's UTF-8 decoder strips a leading BOM. A BOM inside an SSE event
+    // belongs to its payload, where it is invalid at the start of JSON.
+    if (_startsWithUtf8Bom(bytes)) return null;
     try {
       final value = jsonDecode(utf8.decode(bytes));
       return value is Map<String, dynamic> ? value : null;
@@ -478,10 +487,7 @@ Stream<Map<String, dynamic>> _readSseMessages(
     await for (var line in lines) {
       if (firstLine) {
         firstLine = false;
-        if (line.length >= 3 &&
-            line[0] == 0xef &&
-            line[1] == 0xbb &&
-            line[2] == 0xbf) {
+        if (_startsWithUtf8Bom(line)) {
           line = Uint8List.sublistView(line, 3);
         }
       }
@@ -509,3 +515,9 @@ Stream<Map<String, dynamic>> _readSseMessages(
     throw AcpMessageTooLargeException(limit);
   }
 }
+
+bool _startsWithUtf8Bom(Uint8List bytes) =>
+    bytes.length >= 3 &&
+    bytes[0] == 0xef &&
+    bytes[1] == 0xbb &&
+    bytes[2] == 0xbf;
