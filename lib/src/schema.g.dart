@@ -8,7 +8,7 @@ part of 'schema.dart';
 
 Implementation _$ImplementationFromJson(Map<String, dynamic> json) =>
     Implementation(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       name: json['name'] as String,
       title: json['title'] as String?,
       version: json['version'] as String,
@@ -24,7 +24,7 @@ Map<String, dynamic> _$ImplementationToJson(Implementation instance) =>
 
 InitializeRequest _$InitializeRequestFromJson(Map<String, dynamic> json) =>
     InitializeRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       clientCapabilities: json['clientCapabilities'] == null
           ? null
           : ClientCapabilities.fromJson(
@@ -349,7 +349,7 @@ Map<String, dynamic> _$SystemPromptToJson(SystemPrompt instance) =>
 
 HttpMcpServer _$HttpMcpServerFromJson(Map<String, dynamic> json) =>
     HttpMcpServer(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       type: json['type'] as String? ?? 'http',
       name: json['name'] as String,
       url: json['url'] as String,
@@ -368,7 +368,7 @@ Map<String, dynamic> _$HttpMcpServerToJson(HttpMcpServer instance) =>
     };
 
 SseMcpServer _$SseMcpServerFromJson(Map<String, dynamic> json) => SseMcpServer(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   type: json['type'] as String? ?? 'sse',
   name: json['name'] as String,
   url: json['url'] as String,
@@ -387,7 +387,7 @@ Map<String, dynamic> _$SseMcpServerToJson(SseMcpServer instance) =>
     };
 
 HttpHeader _$HttpHeaderFromJson(Map<String, dynamic> json) => HttpHeader(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   name: json['name'] as String,
   value: json['value'] as String,
 );
@@ -401,7 +401,7 @@ Map<String, dynamic> _$HttpHeaderToJson(HttpHeader instance) =>
 
 StdioMcpServer _$StdioMcpServerFromJson(Map<String, dynamic> json) =>
     StdioMcpServer(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       args: (_requiredDefaultNullList(json, 'args') as List<dynamic>)
           .map((e) => e as String)
           .toList(),
@@ -422,7 +422,7 @@ Map<String, dynamic> _$StdioMcpServerToJson(StdioMcpServer instance) =>
     };
 
 EnvVariable _$EnvVariableFromJson(Map<String, dynamic> json) => EnvVariable(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   name: json['name'] as String,
   value: json['value'] as String,
 );
@@ -560,7 +560,7 @@ ElicitationSchema _$ElicitationSchemaFromJson(Map<String, dynamic> json) =>
           ?.map((e) => e as String)
           .toList(),
       description: json['description'] as String?,
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
     );
 
 Map<String, dynamic> _$ElicitationSchemaToJson(ElicitationSchema instance) =>
@@ -917,7 +917,7 @@ Map<String, dynamic> _$RequestPermissionRequestToJson(
 
 PermissionOption _$PermissionOptionFromJson(Map<String, dynamic> json) =>
     PermissionOption(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       optionId: json['optionId'] as String,
       name: json['name'] as String,
       kind: $enumDecode(_$PermissionOptionKindEnumMap, json['kind']),

@@ -5,6 +5,36 @@ import 'package:acp_dart/acp_dart.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'agent initializes over NDJSON with malformed request metadata',
+    () async {
+      final peer = _Peer();
+      addTearDown(peer.close);
+      final agent = _InitializingAgent();
+      AgentSideConnection((_) => agent, peer.stream);
+
+      peer.send({
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'initialize',
+        'params': {
+          'protocolVersion': 1,
+          'clientInfo': {'name': 'test-client', 'version': '1.0', '_meta': []},
+          '_meta': false,
+        },
+      });
+      expect(await peer.next(), {
+        'jsonrpc': '2.0',
+        'id': 1,
+        'result': containsPair('protocolVersion', 1),
+      });
+      expect(agent.request.meta, isNull);
+      expect(agent.request.clientInfo?.name, 'test-client');
+      expect(agent.request.clientInfo?.version, '1.0');
+      expect(agent.request.clientInfo?.meta, isNull);
+    },
+  );
+
   test('agent dispatches session delete and close over NDJSON', () async {
     final peer = _Peer();
     AgentSideConnection((_) => _SupportedAgent(), peer.stream);
@@ -660,6 +690,16 @@ class _Agent extends Agent {
   Future<SetSessionModelResponse?>? setSessionModel(
     SetSessionModelRequest params,
   ) async => null;
+}
+
+class _InitializingAgent extends _Agent {
+  late final InitializeRequest request;
+
+  @override
+  Future<InitializeResponse> initialize(InitializeRequest params) {
+    request = params;
+    return super.initialize(params);
+  }
 }
 
 class _SupportedAgent extends _Agent with AgentV15Handler {

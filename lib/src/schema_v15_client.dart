@@ -358,11 +358,13 @@ class NoticeSessionUpdateV15 extends SessionUpdate {
     if (title.isEmpty) {
       throw FormatException('Expected a non-empty notice title');
     }
+    final description = json['description'];
+    final meta = json['_meta'];
     return NoticeSessionUpdateV15(
       severity: _requiredString(json, 'severity'),
       title: title,
-      description: json['description'] as String?,
-      meta: _optionalObject(json['_meta']),
+      description: description is String ? description : null,
+      meta: meta is Map ? Map<String, dynamic>.from(meta) : null,
     );
   }
 
