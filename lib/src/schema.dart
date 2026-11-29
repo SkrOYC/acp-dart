@@ -149,6 +149,7 @@ class Implementation {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String name;
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? title;
   final String version;
 
@@ -171,7 +172,7 @@ class InitializeRequest {
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'clientCapabilities', includeIfNull: false)
   final ClientCapabilities? clientCapabilities;
-  @JsonKey(name: 'clientInfo', includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _decodeOptionalImplementation)
   final Implementation? clientInfo;
   final int protocolVersion;
 
@@ -730,14 +731,15 @@ class CloseSessionResponse {
 
 @JsonSerializable()
 class ElicitationSchema {
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _decodeElicitationSchemaType)
   final String? type;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? title;
+  @JsonKey(readValue: _readElicitationSchemaProperties)
   final Map<String, dynamic> properties;
   @JsonKey(includeIfNull: false)
   final List<String>? required;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? description;
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
@@ -820,10 +822,14 @@ class CreateElicitationRequest {
     final extras = Map<String, dynamic>.fromEntries(
       json.entries.where((entry) => !known.contains(entry.key)),
     );
+    final mode = json['mode'] as String;
+    final sessionId = json['sessionId'] as String?;
     return CreateElicitationRequest(
-      mode: json['mode'] as String,
-      sessionId: json['sessionId'] as String?,
-      toolCallId: json['toolCallId'] as String?,
+      mode: mode,
+      sessionId: sessionId,
+      toolCallId: sessionId != null && (mode == 'form' || mode == 'url')
+          ? _optionalString(json['toolCallId'])
+          : json['toolCallId'] as String?,
       requestId: json['requestId'],
       elicitationId: json['elicitationId'] as String?,
       url: json['url'] as String?,
@@ -1504,14 +1510,14 @@ class KillTerminalCommandRequest {
 
 @JsonSerializable()
 class InitializeResponse {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final int protocolVersion;
   @JsonKey(name: 'agentCapabilities', includeIfNull: false)
   final AgentCapabilities? agentCapabilities;
-  @JsonKey(name: 'agentInfo', includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _decodeOptionalImplementation)
   final Implementation? agentInfo;
-  @JsonKey(defaultValue: <AuthMethod>[])
+  @JsonKey(fromJson: _decodeAuthMethods)
   final List<AuthMethod> authMethods;
 
   InitializeResponse({
@@ -2009,12 +2015,12 @@ class PromptCapabilities {
 
 @JsonSerializable()
 class AuthMethod {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'id')
   final String id;
   final String name;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? description;
   @JsonKey(includeIfNull: false)
   final String? type;
@@ -2033,15 +2039,25 @@ class AuthMethod {
     this.env,
   });
 
-  factory AuthMethod.fromJson(Map<String, dynamic> json) =>
-      _$AuthMethodFromJson({
+  factory AuthMethod.fromJson(Map<String, dynamic> json) {
+    try {
+      if (json['type'] != 'terminal') return _$AuthMethodFromJson(json);
+      return _$AuthMethodFromJson({
         ...json,
-        if (json['type'] == 'terminal') ...{
-          'args': _defaultNullList(json, 'args'),
-          if (json.containsKey('env') && json['env'] == null)
-            'env': <String, String>{},
-        },
+        'args': _defaultNullList(json, 'args'),
+        if (json.containsKey('env') && json['env'] == null)
+          'env': <String, String>{},
       });
+    } on TypeError {
+      // The agent variant still accepts valid common fields.
+      return _$AuthMethodFromJson({
+        '_meta': json['_meta'],
+        'id': json['id'],
+        'name': json['name'],
+        'description': json['description'],
+      });
+    }
+  }
 
   Map<String, dynamic> toJson() => _$AuthMethodToJson(this);
 }
@@ -3387,6 +3403,35 @@ Map<String, dynamic>? _optionalWireObject(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : null;
 
 Object? _readObject(Map json, String key) => _optionalWireObject(json[key]);
+
+Implementation? _decodeOptionalImplementation(Object? value) {
+  if (value is! Map<String, dynamic>) return null;
+  try {
+    return Implementation.fromJson(value);
+  } on TypeError {
+    return null;
+  }
+}
+
+List<AuthMethod> _decodeAuthMethods(Object? value) =>
+    decodeValidWireList(value, AuthMethod.fromJson) ?? [];
+
+// The wire schema only accepts 'object' and defaults to it on invalid input.
+String _decodeElicitationSchemaType(Object? _) => 'object';
+
+Object? _readElicitationSchemaProperties(Map json, String key) {
+  if (!json.containsKey(key)) return null;
+  final properties = json[key] as Map<String, dynamic>;
+  for (final entry in properties.entries) {
+    final property = entry.value;
+    if (property is! Map<String, dynamic> || property['type'] is! String) {
+      throw FormatException(
+        'Expected an object with a string type for elicitation property "${entry.key}"',
+      );
+    }
+  }
+  return properties;
+}
 
 int? _optionalWireInteger(Object? value) {
   if (value is int) return value;

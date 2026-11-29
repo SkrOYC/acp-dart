@@ -10,7 +10,7 @@ Implementation _$ImplementationFromJson(Map<String, dynamic> json) =>
     Implementation(
       meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       name: json['name'] as String,
-      title: json['title'] as String?,
+      title: _optionalString(json['title']),
       version: json['version'] as String,
     );
 
@@ -18,7 +18,7 @@ Map<String, dynamic> _$ImplementationToJson(Implementation instance) =>
     <String, dynamic>{
       '_meta': ?instance.meta,
       'name': instance.name,
-      'title': instance.title,
+      'title': ?instance.title,
       'version': instance.version,
     };
 
@@ -30,9 +30,7 @@ InitializeRequest _$InitializeRequestFromJson(Map<String, dynamic> json) =>
           : ClientCapabilities.fromJson(
               json['clientCapabilities'] as Map<String, dynamic>,
             ),
-      clientInfo: json['clientInfo'] == null
-          ? null
-          : Implementation.fromJson(json['clientInfo'] as Map<String, dynamic>),
+      clientInfo: _decodeOptionalImplementation(json['clientInfo']),
       protocolVersion: (json['protocolVersion'] as num).toInt(),
     );
 
@@ -553,13 +551,16 @@ Map<String, dynamic> _$CloseSessionResponseToJson(
 
 ElicitationSchema _$ElicitationSchemaFromJson(Map<String, dynamic> json) =>
     ElicitationSchema(
-      type: json['type'] as String?,
-      title: json['title'] as String?,
-      properties: json['properties'] as Map<String, dynamic>? ?? const {},
+      type: _decodeElicitationSchemaType(json['type']),
+      title: _optionalString(json['title']),
+      properties:
+          _readElicitationSchemaProperties(json, 'properties')
+              as Map<String, dynamic>? ??
+          const {},
       required: (json['required'] as List<dynamic>?)
           ?.map((e) => e as String)
           .toList(),
-      description: json['description'] as String?,
+      description: _optionalString(json['description']),
       meta: _readObject(json, '_meta') as Map<String, dynamic>?,
     );
 
@@ -1068,21 +1069,15 @@ Map<String, dynamic> _$KillTerminalCommandRequestToJson(
 
 InitializeResponse _$InitializeResponseFromJson(Map<String, dynamic> json) =>
     InitializeResponse(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       protocolVersion: (json['protocolVersion'] as num).toInt(),
       agentCapabilities: json['agentCapabilities'] == null
           ? null
           : AgentCapabilities.fromJson(
               json['agentCapabilities'] as Map<String, dynamic>,
             ),
-      agentInfo: json['agentInfo'] == null
-          ? null
-          : Implementation.fromJson(json['agentInfo'] as Map<String, dynamic>),
-      authMethods:
-          (json['authMethods'] as List<dynamic>?)
-              ?.map((e) => AuthMethod.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          [],
+      agentInfo: _decodeOptionalImplementation(json['agentInfo']),
+      authMethods: _decodeAuthMethods(json['authMethods']),
     );
 
 Map<String, dynamic> _$InitializeResponseToJson(InitializeResponse instance) =>
@@ -1588,10 +1583,10 @@ Map<String, dynamic> _$PromptCapabilitiesToJson(PromptCapabilities instance) =>
     };
 
 AuthMethod _$AuthMethodFromJson(Map<String, dynamic> json) => AuthMethod(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   id: json['id'] as String,
   name: json['name'] as String,
-  description: json['description'] as String?,
+  description: _optionalString(json['description']),
   type: json['type'] as String?,
   args: (json['args'] as List<dynamic>?)?.map((e) => e as String).toList(),
   env: (json['env'] as Map<String, dynamic>?)?.map(

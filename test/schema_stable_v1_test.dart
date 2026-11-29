@@ -50,7 +50,7 @@ void main() {
     final request = InitializeRequest.fromJson({
       'protocolVersion': 1,
       'clientCapabilities': {
-        'session': {'notices': <String, dynamic>{}},
+        'session': {'notices': <String, dynamic>{}, '_meta': false},
       },
     });
     expect(
@@ -106,6 +106,123 @@ void main() {
         ...clientInfo,
         '_meta': metadata,
       });
+    },
+  );
+
+  test('initialize ignores malformed optional implementation objects', () {
+    const malformedObjects = <Map<String, dynamic>>[
+      {},
+      {'name': 'peer'},
+      {'version': '1.0'},
+      {'name': 'peer', 'version': 1},
+      {'name': false, 'version': '1.0'},
+    ];
+    for (final value in [false, [], ...malformedObjects]) {
+      final request = InitializeRequest.fromJson({
+        'protocolVersion': 1,
+        'clientInfo': value,
+      });
+      expect(request.protocolVersion, 1);
+      expect(request.toJson(), isNot(contains('clientInfo')));
+
+      final response = InitializeResponse.fromJson({
+        'protocolVersion': 1,
+        'agentInfo': value,
+      });
+      expect(response.protocolVersion, 1);
+      expect(response.toJson(), isNot(contains('agentInfo')));
+    }
+
+    for (final value in malformedObjects) {
+      expect(() => Implementation.fromJson(value), throwsA(isA<TypeError>()));
+    }
+  });
+
+  test('initialize retains peer names and versions with malformed titles', () {
+    const implementation = {'name': 'peer', 'version': '1.0'};
+    const metadata = {'source': 'peer'};
+    final request = InitializeRequest.fromJson({
+      'protocolVersion': 1,
+      'clientInfo': {...implementation, 'title': false, '_meta': metadata},
+    });
+    expect(_wire(request.toJson())['clientInfo'], {
+      ...implementation,
+      '_meta': metadata,
+    });
+
+    final response = InitializeResponse.fromJson({
+      'protocolVersion': 1,
+      'agentInfo': {...implementation, 'title': []},
+      '_meta': false,
+    });
+    expect(_wire(response.toJson())['agentInfo'], implementation);
+    expect(response.toJson(), isNot(contains('_meta')));
+
+    final titledResponse = InitializeResponse.fromJson({
+      'protocolVersion': 1,
+      'agentInfo': {...implementation, 'title': 'Peer'},
+      '_meta': metadata,
+    });
+    expect(_wire(titledResponse.toJson())['agentInfo'], {
+      ...implementation,
+      'title': 'Peer',
+    });
+    expect(titledResponse.meta, metadata);
+  });
+
+  test(
+    'initialize defaults malformed auth lists and skips invalid entries',
+    () {
+      for (final value in [null, false, {}]) {
+        final response = InitializeResponse.fromJson({
+          'protocolVersion': 1,
+          'authMethods': value,
+        });
+        expect(response.authMethods, isEmpty);
+      }
+
+      const password = {'id': 'password', 'name': 'Password'};
+      const terminal = {
+        'type': 'terminal',
+        'id': 'terminal',
+        'name': 'Sign in in terminal',
+        'args': ['--login'],
+      };
+      const fallback = {'id': 'fallback', 'name': 'Sign in with the agent'};
+      const agent = {
+        'id': 'agent',
+        'name': 'Agent',
+        'description': 'Sign in with the agent',
+        '_meta': {'source': 'peer'},
+      };
+      const custom = {
+        'id': 'custom',
+        'name': 'Custom',
+        'type': 'oauth',
+        'args': ['--login'],
+      };
+      final response = InitializeResponse.fromJson({
+        'protocolVersion': 1,
+        'authMethods': [
+          {...password, 'description': false, '_meta': []},
+          4,
+          {'id': 'missing-name'},
+          {'id': false, 'name': 'Invalid ID'},
+          terminal,
+          {...fallback, 'type': 'terminal', 'args': false},
+          {'id': 'missing-name', 'type': 'terminal', 'args': false},
+          {...agent, 'type': false, 'args': false},
+          {'name': 'Missing ID', 'type': false, 'args': false},
+          custom,
+        ],
+      });
+      expect(_wire(response.toJson())['authMethods'], [
+        password,
+        terminal,
+        fallback,
+        agent,
+        custom,
+      ]);
     },
   );
 
@@ -767,21 +884,110 @@ void main() {
   });
 
   test(
-    'elicitation/create keeps the requested schema with malformed metadata',
+    'elicitation/create keeps the form schema with malformed optional fields',
     () {
       const schema = {
-        'type': 'object',
         'properties': {
           'name': {'type': 'string'},
         },
+        'required': ['name'],
       };
-      final request = CreateElicitationRequest.fromJson({
+      const form = {
         'mode': 'form',
         'sessionId': 'session',
         'message': 'Enter your name',
-        'requestedSchema': {...schema, '_meta': []},
+      };
+      final withoutProperties = CreateElicitationRequest.fromJson({
+        ...form,
+        'requestedSchema': <String, dynamic>{},
       });
-      expect(request.toJson()['requestedSchema'], schema);
+      expect(withoutProperties.toJson()['requestedSchema'], {
+        'type': 'object',
+        'properties': <String, dynamic>{},
+      });
+
+      for (final type in [null, false, 'array']) {
+        final request = CreateElicitationRequest.fromJson({
+          ...form,
+          'toolCallId': false,
+          'requestedSchema': {
+            ...schema,
+            'type': type,
+            'title': 1,
+            'description': [],
+            '_meta': [],
+          },
+        });
+        expect(request.toJson(), isNot(contains('toolCallId')));
+        expect(request.toJson()['requestedSchema'], {
+          ...schema,
+          'type': 'object',
+        });
+      }
+
+      const properties = {
+        'name': {'type': 'string'},
+        'custom': {
+          'type': 'custom',
+          'extension': {
+            'choices': [1, false],
+          },
+        },
+      };
+      final labeled = CreateElicitationRequest.fromJson({
+        ...form,
+        'toolCallId': 'tool-1',
+        'requestedSchema': {
+          ...schema,
+          'properties': properties,
+          'title': 'Contact details',
+          'description': 'Enter your full name',
+        },
+      });
+      expect(labeled.toolCallId, 'tool-1');
+      expect(labeled.toJson()['requestedSchema'], {
+        ...schema,
+        'properties': properties,
+        'type': 'object',
+        'title': 'Contact details',
+        'description': 'Enter your full name',
+      });
+      expect(
+        () => CreateElicitationRequest.fromJson(form),
+        throwsArgumentError,
+      );
+      expect(
+        () => CreateElicitationRequest.fromJson({
+          ...form,
+          'requestedSchema': {'properties': null},
+        }),
+        throwsA(isA<TypeError>()),
+      );
+      for (final property in [
+        false,
+        <String, dynamic>{},
+        {'type': false},
+      ]) {
+        expect(
+          () => CreateElicitationRequest.fromJson({
+            ...form,
+            'requestedSchema': {
+              'properties': {'name': property},
+            },
+          }),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => CreateElicitationRequest.fromJson({
+          ...form,
+          'requestedSchema': {
+            ...schema,
+            'required': [false],
+          },
+        }),
+        throwsA(isA<TypeError>()),
+      );
     },
   );
 
