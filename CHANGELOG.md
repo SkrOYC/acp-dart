@@ -1,3 +1,18 @@
+## 0.6.1
+
+### Documentation
+
+- Add a tutorial for running a first ACP session and prompt with the standard I/O example.
+- Add editor-hover and API reference guidance for connection lifecycles, transport ownership, and stable protocol contracts, including elicitation, session configuration, and child-session updates.
+
+### Changed
+
+- Use null-aware collection entries for optional JSON-RPC fields and decoded audience roles.
+
+### Fixed
+
+- Report stdio demo failures with a nonzero exit status and display the JSON-RPC error code and message when available.
+
 ## 0.6.0
 
 Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.0. [Reference SDK](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)

@@ -11,16 +11,23 @@ import 'wire_list_decoder.dart';
 part 'schema.g.dart';
 part 'schema_subagents.dart';
 
+/// ACP wire protocol version negotiated during `initialize`. The stable schema release number is separate from this integer.
 typedef ProtocolVersion = int;
+
+/// Agent-assigned conversation identifier. The client reuses it for session operations and matches it to incoming updates.
 typedef SessionId = String;
 typedef SessionModeId = String;
 typedef SessionConfigId = String;
 typedef SessionConfigValueId = String;
 typedef SessionConfigGroupId = String;
 typedef ModelId = String;
+
+/// Identifier of an advertised authentication choice. Clients send agent-mode IDs in [AuthenticateRequest].
 typedef AuthMethodId = String;
 typedef ToolCallId = String;
 typedef PermissionOptionId = String;
+
+/// The JSON-RPC correlation value. ACP accepts string IDs, finite numeric IDs, and `null`.
 typedef RequestId = Object?;
 
 enum PositionEncodingKind {
@@ -35,6 +42,8 @@ enum PositionEncodingKind {
 /// Base class for all MCP Server definitions (HTTP, SSE, Stdio).
 abstract class McpServerBase {
   McpServerBase();
+
+  /// Chooses the descriptor using the wire `type`. A descriptor with `command` can omit `type` for stdio. An explicit `null` or unrecognized type string throws [ArgumentError].
   factory McpServerBase.fromJson(Map<String, dynamic> json) =>
       const McpServerConverter().fromJson(json);
   Map<String, dynamic> toJson();
@@ -144,13 +153,18 @@ enum StopReason {
   cancelled,
 }
 
+/// Peer identity advertised during initialization. [name] identifies the implementation programmatically, and [title] is an optional UI label.
 @JsonSerializable()
 class Implementation {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String name;
+
+  /// The display label intended for end users. Clients can use [name] when it is absent.
   @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? title;
+
+  /// The version of the peer implementation. Use it for diagnostics independently of the negotiated protocol version.
   final String version;
 
   Implementation({
@@ -166,14 +180,21 @@ class Implementation {
   Map<String, dynamic> toJson() => _$ImplementationToJson(this);
 }
 
+/// Initial client request that proposes a wire protocol version and advertises available client capabilities.
 @JsonSerializable()
 class InitializeRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Client methods and extensions available to the agent. Omission advertises only baseline client support.
   @JsonKey(name: 'clientCapabilities', includeIfNull: false)
   final ClientCapabilities? clientCapabilities;
+
+  /// Optional client identity for diagnostic or presentation purposes. Invalid identity objects are ignored when decoding.
   @JsonKey(includeIfNull: false, fromJson: _decodeOptionalImplementation)
   final Implementation? clientInfo;
+
+  /// Highest wire protocol version the client supports.
   final int protocolVersion;
 
   InitializeRequest({
@@ -189,21 +210,36 @@ class InitializeRequest {
   Map<String, dynamic> toJson() => _$InitializeRequestToJson(this);
 }
 
+/// Optional operations and update types a client supports on this connection. The agent uses these declarations to select features.
 @JsonSerializable()
 class ClientCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// File request types the agent may send. Each operation is enabled independently.
   final FileSystemCapability? fs;
+
+  /// Whether the client supports the complete `terminal/*` API. Defaults to `false`.
   @JsonKey(defaultValue: false)
   final bool terminal;
+
+  /// Session extensions the client supports. Omission advertises no session extensions.
   @JsonKey(includeIfNull: false)
   final ClientSessionCapabilities? session;
+
+  /// Support for child session associations, restricted child operations, and messages between sessions. An empty object advertises support.
   @JsonKey(includeIfNull: false)
   final SubagentCapabilities? subagents;
+
+  /// Support for `plan_update` and `plan_removed`. An empty object advertises both updates.
   @JsonKey(includeIfNull: false)
   final PlanCapabilities? plan;
+
+  /// Additional authentication method types the agent may advertise.
   @JsonKey(includeIfNull: false)
   final AuthCapabilities? auth;
+
+  /// Elicitation modes available to the agent. Omission advertises no elicitation support.
   @JsonKey(includeIfNull: false)
   final ElicitationCapabilities? elicitation;
   @JsonKey(includeIfNull: false)
@@ -244,12 +280,17 @@ class ClientCapabilities {
   Map<String, dynamic> toJson() => _$ClientCapabilitiesToJson(this);
 }
 
+/// Client opt-ins for file access over ACP. Each operation is enabled independently.
 @JsonSerializable()
 class FileSystemCapability {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Whether the agent may send `fs/read_text_file`. Only `true` enables the operation.
   @JsonKey(includeIfNull: false)
   final bool? readTextFile;
+
+  /// Whether the agent may send `fs/write_text_file`. Only `true` enables the operation.
   @JsonKey(includeIfNull: false)
   final bool? writeTextFile;
 
@@ -263,12 +304,17 @@ class FileSystemCapability {
 
 typedef FileSystemCapabilities = FileSystemCapability;
 
+/// Client support for session notifications and configuration extensions. An omitted field advertises no support for that extension.
 @JsonSerializable()
 class ClientSessionCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Support for context compaction updates addressed by ID. An empty object enables the compaction contract.
   @JsonKey(includeIfNull: false)
   final CompactionCapabilities? compaction;
+
+  /// Optional configuration features beyond the baseline session options.
   @JsonKey(includeIfNull: false)
   final SessionConfigOptionsCapabilities? configOptions;
 
@@ -297,10 +343,13 @@ class CompactionCapabilities {
   Map<String, dynamic> toJson() => _$CompactionCapabilitiesToJson(this);
 }
 
+/// Optional configuration controls supported by the client, beyond select controls.
 @JsonSerializable()
 class SessionConfigOptionsCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Advertises support for boolean [SessionConfigOption] values. A non-null capability object enables them.
   final BooleanConfigOptionCapabilities? boolean;
   SessionConfigOptionsCapabilities({this.meta, this.boolean});
   factory SessionConfigOptionsCapabilities.fromJson(
@@ -310,6 +359,7 @@ class SessionConfigOptionsCapabilities {
       _$SessionConfigOptionsCapabilitiesToJson(this);
 }
 
+/// Capability marker for clients that can display and send boolean configuration values.
 @JsonSerializable()
 class BooleanConfigOptionCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -321,6 +371,7 @@ class BooleanConfigOptionCapabilities {
       _$BooleanConfigOptionCapabilitiesToJson(this);
 }
 
+/// Capability marker for receiving `plan_update` and `plan_removed` notifications.
 @JsonSerializable()
 class PlanCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -331,6 +382,7 @@ class PlanCapabilities {
   Map<String, dynamic> toJson() => _$PlanCapabilitiesToJson(this);
 }
 
+/// Capability marker for receiving advisory notices in a session. Advertise it through [ClientSessionCapabilities.notices].
 class NoticeCapabilities {
   final Map<String, dynamic>? meta;
   final Map<String, dynamic> _fields;
@@ -347,10 +399,13 @@ class NoticeCapabilities {
   };
 }
 
+/// Authentication extensions the client supports during initialization.
 @JsonSerializable()
 class AuthCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Whether the client can run a terminal-based authentication method. Only `true` enables it.
   final bool? terminal;
   AuthCapabilities({this.meta, this.terminal});
   factory AuthCapabilities.fromJson(Map<String, dynamic> json) =>
@@ -358,11 +413,16 @@ class AuthCapabilities {
   Map<String, dynamic> toJson() => _$AuthCapabilitiesToJson(this);
 }
 
+/// Elicitation modes the client can present. The agent selects from the modes advertised here.
 @JsonSerializable()
 class ElicitationCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Advertises support for displaying a form and returning structured input. An empty capability object enables the mode.
   final ElicitationFormCapabilities? form;
+
+  /// Advertises support for asking the user to open an external URL. An empty capability object enables the mode.
   final ElicitationUrlCapabilities? url;
   ElicitationCapabilities({this.meta, this.form, this.url});
   factory ElicitationCapabilities.fromJson(Map<String, dynamic> json) =>
@@ -370,6 +430,7 @@ class ElicitationCapabilities {
   Map<String, dynamic> toJson() => _$ElicitationCapabilitiesToJson(this);
 }
 
+/// Capability marker for collecting non-sensitive input with a form.
 @JsonSerializable()
 class ElicitationFormCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -380,6 +441,7 @@ class ElicitationFormCapabilities {
   Map<String, dynamic> toJson() => _$ElicitationFormCapabilitiesToJson(this);
 }
 
+/// Capability marker for URL-based interactions that take place outside ACP.
 @JsonSerializable()
 class ElicitationUrlCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -439,10 +501,13 @@ class NesSearchAndReplaceCapabilities {
       _$NesSearchAndReplaceCapabilitiesToJson(this);
 }
 
+/// Selects one of the authentication methods advertised by the agent during initialization.
 @JsonSerializable()
 class AuthenticateRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// The ID of the selected method from [InitializeResponse.authMethods].
   @JsonKey(name: 'methodId')
   final String methodId;
 
@@ -454,16 +519,25 @@ class AuthenticateRequest {
   Map<String, dynamic> toJson() => _$AuthenticateRequestToJson(this);
 }
 
+/// Starts a conversation with its own working directory, tools, and instructions.
 @JsonSerializable(explicitToJson: true)
 class NewSessionRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Absolute working directory and base for relative paths within the session.
   final String cwd;
+
+  /// Additional absolute workspace roots. An omitted or empty list activates no extra roots. The agent must advertise support.
   @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<String>? additionalDirectories;
+
+  /// Model Context Protocol (MCP) servers the agent connects to for this session. Pass an empty list to start without any servers.
   @McpServerConverter()
   @JsonKey(readValue: _requiredDefaultNullList)
   final List<McpServerBase> mcpServers;
+
+  /// Client-provided instructions. When omitted, the agent uses its default instructions. This field requires [SessionCapabilities.systemPrompt].
   @JsonKey(includeIfNull: false)
   final SystemPrompt? systemPrompt;
 
@@ -489,6 +563,8 @@ class SystemPrompt {
 
   /// The mode is `append` or `override`. Unknown values can be forwarded.
   final String mode;
+
+  /// A nonempty list of text blocks. The agent returns an error if it cannot apply the supplied content.
   @ContentBlockConverter()
   final List<ContentBlock> content;
 
@@ -500,6 +576,7 @@ class SystemPrompt {
   Map<String, dynamic> toJson() => _$SystemPromptToJson(this);
 }
 
+/// Streamable HTTP MCP endpoint for the agent to connect to during session setup. Requires [McpCapabilities.http].
 @JsonSerializable()
 class HttpMcpServer extends McpServerBase {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -526,6 +603,7 @@ class HttpMcpServer extends McpServerBase {
   Map<String, dynamic> toJson() => _$HttpMcpServerToJson(this);
 }
 
+/// MCP endpoint using the SSE transport. Requires [McpCapabilities.sse].
 @JsonSerializable()
 class SseMcpServer extends McpServerBase {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -567,6 +645,7 @@ class HttpHeader {
   Map<String, dynamic> toJson() => _$HttpHeaderToJson(this);
 }
 
+/// MCP server the agent launches as a subprocess and communicates with over standard I/O.
 @JsonSerializable()
 class StdioMcpServer extends McpServerBase {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -608,17 +687,26 @@ class EnvVariable {
   Map<String, dynamic> toJson() => _$EnvVariableToJson(this);
 }
 
+/// Restores an existing session and requests replay of its conversation history. Requires [AgentCapabilities.loadSession].
 @JsonSerializable(explicitToJson: true)
 class LoadSessionRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Absolute working directory. When changing the additional workspace roots, use the working directory of the session being loaded.
   final String cwd;
+
+  /// Complete list of additional absolute workspace roots to activate for the loaded session. This field requires [SessionCapabilities.additionalDirectories]. Omission or an empty list activates no additional roots.
   @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<String>? additionalDirectories;
+
+  /// Model Context Protocol (MCP) servers the agent connects to when it loads the session.
   @McpServerConverter()
   @JsonKey(readValue: _requiredDefaultNullList)
   final List<McpServerBase> mcpServers;
   final String sessionId;
+
+  /// Client-provided instructions for the loaded session. Requires [SessionCapabilities.systemPrompt]. Omission allows the agent to use saved or default instructions.
   @JsonKey(includeIfNull: false)
   final SystemPrompt? systemPrompt;
 
@@ -672,11 +760,16 @@ class ForkSessionRequest extends SessionCloneRequestBase {
   Map<String, dynamic> toJson() => _$ForkSessionRequestToJson(this);
 }
 
+/// Requests a page of sessions when the agent advertises [SessionCapabilities.list].
 @JsonSerializable()
 class ListSessionsRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Opaque [ListSessionsResponse.nextCursor] from the previous page. Omit it for the first page.
   final String? cursor;
+
+  /// Absolute working-directory filter. Omit it to list sessions across working directories.
   final String? cwd;
 
   ListSessionsRequest({this.meta, this.cursor, this.cwd});
@@ -687,6 +780,7 @@ class ListSessionsRequest {
   Map<String, dynamic> toJson() => _$ListSessionsRequestToJson(this);
 }
 
+/// Deletes a session discovered by `session/list`. Requires [SessionCapabilities.delete].
 @JsonSerializable()
 class DeleteSessionRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -708,6 +802,7 @@ class DeleteSessionResponse {
   Map<String, dynamic> toJson() => _$DeleteSessionResponseToJson(this);
 }
 
+/// Closes an active session. An agent that advertises [SessionCapabilities.close] cancels the session's ongoing work and releases associated resources.
 @JsonSerializable()
 class CloseSessionRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -729,14 +824,20 @@ class CloseSessionResponse {
   Map<String, dynamic> toJson() => _$CloseSessionResponseToJson(this);
 }
 
+/// Flat object schema for the fields shown in a form elicitation.
 @JsonSerializable()
 class ElicitationSchema {
+  /// The object discriminator. Decoding normalizes this value to `object`.
   @JsonKey(includeIfNull: false, fromJson: _decodeElicitationSchemaType)
   final String? type;
   @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? title;
+
+  /// Form field names mapped to JSON schema objects. Each decoded entry must be an object with a string `type`. [ElicitationPropertySchema] implementations can produce the field maps.
   @JsonKey(readValue: _readElicitationSchemaProperties)
   final Map<String, dynamic> properties;
+
+  /// Names from [properties] that the user must supply. With `null` or an empty list, every field is optional.
   @JsonKey(includeIfNull: false)
   final List<String>? required;
   @JsonKey(includeIfNull: false, fromJson: _optionalString)
@@ -756,19 +857,41 @@ class ElicitationSchema {
   Map<String, dynamic> toJson() => _$ElicitationSchemaToJson(this);
 }
 
+/// Agent request for user input in an advertised form or URL mode.
+///
+/// Supply one scope, either [sessionId] or a wire `requestId` key. [requestIdSpecified] allows the request scope to carry an explicit `null` ID.
 class CreateElicitationRequest {
+  /// Wire discriminator. `form` requires [requestedSchema]. `url` requires [url] and [elicitationId].
   final String mode;
+
+  /// The session that owns a session-scoped interaction. [toolCallId] can narrow the scope to one tool call.
   final String? sessionId;
+
+  /// The tool call within [sessionId]. This field is retained when decoding a session-scoped request.
   final String? toolCallId;
+
+  /// The JSON-RPC request on this connection that owns a request-scoped interaction, such as authentication before session creation.
   final Object? requestId;
+
+  /// Opaque URL flow ID, unique among outstanding URL elicitations on the connection. A completion notification uses this same ID.
   final String? elicitationId;
+
+  /// The URL to show to the user before asking for consent to open it. Required in `url` mode.
   final String? url;
+
+  /// User-facing explanation of the input or consent being requested.
   final String message;
+
+  /// Required form schema in `form` mode. Only that mode decodes this wire member into an [ElicitationSchema].
   final ElicitationSchema? requestedSchema;
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Extra wire members retained when decoding an unknown mode. Typed members written by this class take precedence when encoding.
   @JsonKey(includeFromJson: false, includeToJson: false)
   final Map<String, dynamic> extensionFields;
+
+  /// Whether the `requestId` key is present on the wire. Set to `true` to send an explicit `null` request ID.
   @JsonKey(includeFromJson: false, includeToJson: false)
   final bool requestIdSpecified;
   CreateElicitationRequest({
@@ -858,8 +981,10 @@ class CreateElicitationRequest {
   };
 }
 
+/// Restores an existing session without replaying earlier messages. Requires [SessionCapabilities.resume].
 @JsonSerializable(explicitToJson: true)
 class ResumeSessionRequest extends SessionCloneRequestBase {
+  /// Client-provided instructions for the resumed session. Requires [SessionCapabilities.systemPrompt]. Omission allows the agent to use saved or default instructions.
   @JsonKey(includeIfNull: false)
   final SystemPrompt? systemPrompt;
 
@@ -889,11 +1014,14 @@ class ResumeSessionRequest extends SessionCloneRequestBase {
   }
 }
 
+/// Selects an operational mode for an active session.
 @JsonSerializable()
 class SetSessionModeRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
+
+  /// A mode from [SessionModeState.availableModes]. Changes can take effect while a prompt is running.
   final String modeId;
 
   SetSessionModeRequest({
@@ -908,13 +1036,20 @@ class SetSessionModeRequest {
   Map<String, dynamic> toJson() => _$SetSessionModeRequestToJson(this);
 }
 
+/// Changes one option on an active session. The option and value must match a configuration advertised by the agent.
 @JsonSerializable()
 class SetSessionConfigOptionRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final SessionId sessionId;
+
+  /// The advertised option that receives the new value.
   final SessionConfigId configId;
+
+  /// A string ID for a select option or a boolean for an option with [type] set to `boolean`. Other combinations fail construction.
   final Object value;
+
+  /// The wire discriminator `boolean` for boolean options. Select options omit the discriminator.
   @JsonKey(includeIfNull: false)
   final String? type;
 
@@ -945,6 +1080,7 @@ class SetSessionConfigOptionRequest {
   Map<String, dynamic> toJson() => _$SetSessionConfigOptionRequestToJson(this);
 }
 
+/// Starts a prompt turn in an active session. Generated content and tool activity arrive as session updates.
 @JsonSerializable()
 class PromptRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -980,6 +1116,7 @@ class PromptRequest {
 /// See protocol docs: [Content](https://agentclientprotocol.com/protocol/content)
 abstract class ContentBlock {}
 
+/// Text content, supported in prompts without an additional capability.
 @JsonSerializable()
 class TextContentBlock extends ContentBlock {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -1016,14 +1153,19 @@ class TextContentBlock extends ContentBlock {
   int get hashCode => Object.hash(meta, annotations, text, type);
 }
 
+/// Embedded image. Sending this block in a prompt requires [PromptCapabilities.image].
 @JsonSerializable()
 class ImageContentBlock extends ContentBlock {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(readValue: _readObject)
   final Annotations? annotations;
+
+  /// Base64-encoded image bytes. [mimeType] identifies their format.
   final String data;
   final String mimeType;
+
+  /// Optional URI associated with the image. The payload is still supplied in [data].
   @JsonKey(fromJson: _optionalString)
   final String? uri;
   @JsonKey(name: 'type')
@@ -1059,12 +1201,15 @@ class ImageContentBlock extends ContentBlock {
   int get hashCode => Object.hash(meta, annotations, data, mimeType, uri, type);
 }
 
+/// Embedded audio. Sending this block in a prompt requires [PromptCapabilities.audio].
 @JsonSerializable()
 class AudioContentBlock extends ContentBlock {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(readValue: _readObject)
   final Annotations? annotations;
+
+  /// Base64-encoded audio bytes. [mimeType] identifies their format.
   final String data;
   final String mimeType;
   @JsonKey(name: 'type', defaultValue: 'audio')
@@ -1084,6 +1229,7 @@ class AudioContentBlock extends ContentBlock {
   Map<String, dynamic> toJson() => _$AudioContentBlockToJson(this);
 }
 
+/// URI and display metadata for a referenced resource.
 @JsonSerializable()
 class ResourceLinkContentBlock extends ContentBlock {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -1095,6 +1241,8 @@ class ResourceLinkContentBlock extends ContentBlock {
   @JsonKey(fromJson: _optionalString)
   final String? mimeType;
   final String name;
+
+  /// Resource size in bytes when known.
   @JsonKey(fromJson: _optionalWireInteger)
   final int? size;
   @JsonKey(fromJson: _optionalString)
@@ -1149,6 +1297,7 @@ class ResourceLinkContentBlock extends ContentBlock {
   );
 }
 
+/// Resource contents carried inline with a message. Sending this block in a prompt requires [PromptCapabilities.embeddedContext].
 @JsonSerializable()
 class ResourceContentBlock extends ContentBlock {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -1160,6 +1309,9 @@ class ResourceContentBlock extends ContentBlock {
   @JsonKey(name: 'type')
   final String type;
 
+  /// Embeds text or binary [resource] contents, supplied as a resource contents object, an [EmbeddedResource], or a wire map.
+  ///
+  /// Passing an [EmbeddedResource] unwraps its payload. Set [annotations] on this block to supply its display hints.
   ResourceContentBlock({
     this.meta,
     this.annotations,
@@ -1173,10 +1325,13 @@ class ResourceContentBlock extends ContentBlock {
   Map<String, dynamic> toJson() => _$ResourceContentBlockToJson(this);
 }
 
+/// Current details of a tool invocation, identified within its session by [toolCallId].
 @JsonSerializable()
 class ToolCall {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Results to display, including content, diffs, or references. Decoding keeps valid items when another item is malformed.
   @JsonKey(
     fromJson: _decodeToolCallContent,
     toJson: _encodeToolCallContent,
@@ -1184,19 +1339,29 @@ class ToolCall {
     includeIfNull: false,
   )
   final List<ToolCallContent>? content;
+
+  /// Presentation category. An unrecognized wire value decodes as `null`.
   @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolKind? kind;
+
+  /// Files affected by the call, which a client can use to follow the agent's activity.
   @JsonKey(
     fromJson: _decodeToolCallLocations,
     readValue: _defaultMalformedOptionalList,
     includeIfNull: false,
   )
   final List<ToolCallLocation>? locations;
+
+  /// Tool input as an arbitrary JSON value, including scalars and arrays.
   final Object? rawInput;
+
+  /// Raw result returned by the tool. It can have any JSON shape and is separate from [content] for display.
   final Object? rawOutput;
   @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolCallStatus? status;
   final String title;
+
+  /// Programmatic tool name, when available. [title] is the label for display.
   @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? name;
   final String toolCallId;
@@ -1240,11 +1405,14 @@ class SetSessionModelRequest {
   Map<String, dynamic> toJson() => _$SetSessionModelRequestToJson(this);
 }
 
+/// Agent request to write text in the client's environment. Requires [FileSystemCapability.writeTextFile].
 @JsonSerializable()
 class WriteTextFileRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
+
+  /// Absolute path to the destination file on the client.
   final String path;
   final String content;
 
@@ -1261,14 +1429,21 @@ class WriteTextFileRequest {
   Map<String, dynamic> toJson() => _$WriteTextFileRequestToJson(this);
 }
 
+/// Agent request to read text in the client's environment. Requires [FileSystemCapability.readTextFile].
 @JsonSerializable()
 class ReadTextFileRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
+
+  /// Absolute path to the file on the client.
   final String path;
+
+  /// Starting line, numbered from 1. Omit to start at the beginning of the file.
   @JsonKey(includeIfNull: false)
   final int? line;
+
+  /// Maximum number of lines to return from [line]. Omit to read through the end of the file.
   @JsonKey(includeIfNull: false)
   final int? limit;
 
@@ -1286,12 +1461,17 @@ class ReadTextFileRequest {
   Map<String, dynamic> toJson() => _$ReadTextFileRequestToJson(this);
 }
 
+/// Agent request for user permission before using a tool.
 @JsonSerializable()
 class RequestPermissionRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
+
+  /// Choices to present to the user. A [SelectedOutcome] returns the chosen [PermissionOption.optionId].
   final List<PermissionOption> options;
+
+  /// Tool details the client can display when asking the user to decide.
   final ToolCallUpdate toolCall;
 
   RequestPermissionRequest({
@@ -1307,10 +1487,13 @@ class RequestPermissionRequest {
   Map<String, dynamic> toJson() => _$RequestPermissionRequestToJson(this);
 }
 
+/// One user-visible choice in a [RequestPermissionRequest].
 @JsonSerializable()
 class PermissionOption {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Identifier to return in [SelectedOutcome.optionId] if the user chooses this option.
   @JsonKey(name: 'optionId')
   final String optionId;
   final String name;
@@ -1329,6 +1512,7 @@ class PermissionOption {
   Map<String, dynamic> toJson() => _$PermissionOptionToJson(this);
 }
 
+/// Presentation hint for an allow or reject choice and whether it is one-time or persistent.
 enum PermissionOptionKind {
   @JsonValue('allow_once')
   allowOnce,
@@ -1340,6 +1524,7 @@ enum PermissionOptionKind {
   rejectAlways,
 }
 
+/// Partial details of a tool invocation. A supplied [content] or [locations] collection replaces the previous collection.
 @JsonSerializable()
 class ToolCallUpdate {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -1356,6 +1541,8 @@ class ToolCallUpdate {
   final ToolCallStatus? status;
   @JsonKey(fromJson: _optionalString)
   final String? title;
+
+  /// Updated programmatic name. An omitted or `null` value leaves the previous name in place.
   @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? name;
   final String toolCallId;
@@ -1379,6 +1566,7 @@ class ToolCallUpdate {
   Map<String, dynamic> toJson() => _$ToolCallUpdateToJson(this);
 }
 
+/// Agent request to start a command in a client-managed terminal. Requires [ClientCapabilities.terminal].
 @JsonSerializable()
 class CreateTerminalRequest {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -1392,14 +1580,14 @@ class CreateTerminalRequest {
   @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<String>? args;
 
-  /// Working directory for the command (defaults to current directory)
+  /// Absolute working directory for the command. With `null`, the client uses the session's effective working directory.
   final String? cwd;
 
   /// Environment variables to set for the command
   @JsonKey(includeIfNull: false, readValue: _defaultNullList)
   final List<EnvVariable>? env;
 
-  /// Optional limit for terminal output bytes returned in responses.
+  /// Maximum output bytes for the client to retain. If set, the limit must be nonnegative. The client drops the oldest output at character boundaries to stay within it.
   final int? outputByteLimit;
 
   /// Describes a command to run in a terminal managed by the client.
@@ -1503,15 +1691,24 @@ class KillTerminalCommandRequest {
   Map<String, dynamic> toJson() => _$KillTerminalCommandRequestToJson(this);
 }
 
+/// Agent's initialization result. It carries the selected wire protocol version, optional capabilities, and available authentication methods.
 @JsonSerializable()
 class InitializeResponse {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// The requested version if supported by the agent, otherwise its latest supported version. The client should disconnect if it cannot use this version.
   final int protocolVersion;
+
+  /// Features the agent offers on this connection. Omitted capabilities indicate baseline behavior.
   @JsonKey(name: 'agentCapabilities', includeIfNull: false)
   final AgentCapabilities? agentCapabilities;
+
+  /// Optional peer identity. Invalid identity objects are ignored when decoding.
   @JsonKey(includeIfNull: false, fromJson: _decodeOptionalImplementation)
   final Implementation? agentInfo;
+
+  /// Authentication methods the client can present. An omitted or malformed list decodes as empty, and malformed entries are skipped.
   @JsonKey(fromJson: _decodeAuthMethods)
   final List<AuthMethod> authMethods;
 
@@ -1529,16 +1726,25 @@ class InitializeResponse {
   Map<String, dynamic> toJson() => _$InitializeResponseToJson(this);
 }
 
+/// Optional agent features advertised during initialization. Missing capabilities leave the baseline protocol available.
 @JsonSerializable()
 class AgentCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Additional Model Context Protocol (MCP) server transports the agent accepts when a session starts.
   @JsonKey(name: 'mcpCapabilities')
   final McpCapabilities? mcpCapabilities;
+
+  /// Content formats the agent accepts beyond text and resource links.
   @JsonKey(name: 'promptCapabilities')
   final PromptCapabilities? promptCapabilities;
+
+  /// Optional session operations and setup options.
   @JsonKey(name: 'sessionCapabilities')
   final SessionCapabilities? sessionCapabilities;
+
+  /// Optional authentication operations, including `logout`.
   @JsonKey(includeIfNull: false)
   final AgentAuthCapabilities? auth;
   @JsonKey(includeIfNull: false)
@@ -1547,6 +1753,8 @@ class AgentCapabilities {
   final NesCapabilities? nes;
   @JsonKey(includeIfNull: false)
   final PositionEncodingKind? positionEncoding;
+
+  /// Whether the client may use `session/load` to restore a session and replay its history. Defaults to `false`.
   @JsonKey(defaultValue: false)
   final bool loadSession;
 
@@ -1568,22 +1776,35 @@ class AgentCapabilities {
   Map<String, dynamic> toJson() => _$AgentCapabilitiesToJson(this);
 }
 
+/// Agent opt-ins beyond `session/new`, `session/prompt`, `session/cancel`, and `session/update`. The separate [AgentCapabilities.loadSession] flag controls history replay.
 @JsonSerializable()
 class SessionCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
   @JsonKey(includeIfNull: false)
   final SessionForkCapabilities? fork;
+
+  /// Permits listing sessions. An empty object enables `session/list`.
   @JsonKey(includeIfNull: false)
   final SessionListCapabilities? list;
+
+  /// Permits restoring a session without replaying its transcript. An empty object enables `session/resume`.
   @JsonKey(includeIfNull: false)
   final SessionResumeCapabilities? resume;
+
+  /// Permits deleting sessions discovered through `session/list`. An empty object enables `session/delete`.
   @JsonKey(includeIfNull: false)
   final SessionDeleteCapabilities? delete;
+
+  /// Permits extra workspace roots on supported session lifecycle requests. Agents that also list sessions can report those roots in [SessionInfo.additionalDirectories].
   @JsonKey(includeIfNull: false)
   final SessionAdditionalDirectoriesCapabilities? additionalDirectories;
+
+  /// Permits custom instructions when creating, loading, or resuming a session. An empty object enables `append` mode.
   @JsonKey(includeIfNull: false)
   final SessionSystemPromptCapabilities? systemPrompt;
+
+  /// Permits stopping active work and releasing the resources for a session. An empty object enables `session/close`.
   @JsonKey(includeIfNull: false)
   final SessionCloseCapabilities? close;
 
@@ -1619,6 +1840,8 @@ class SessionCapabilities {
 class SessionSystemPromptCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Additional modes. If omitted, the agent supports only `append`.
   @JsonKey(includeIfNull: false)
   final SessionSystemPromptModeCapabilities? mode;
 
@@ -1638,6 +1861,8 @@ class SessionSystemPromptCapabilities {
 class SessionSystemPromptModeCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Permits replacing default instructions with `override` mode.
   @JsonKey(includeIfNull: false)
   final SessionSystemPromptOverrideCapabilities? override;
 
@@ -1703,10 +1928,13 @@ class SessionCloseCapabilities {
   Map<String, dynamic> toJson() => _$SessionCloseCapabilitiesToJson(this);
 }
 
+/// Optional authentication operations offered after initialization.
 @JsonSerializable()
 class AgentAuthCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// An empty object permits the client to send `logout`. An omitted value advertises no logout support.
   @JsonKey(includeIfNull: false)
   final LogoutCapabilities? logout;
   AgentAuthCapabilities({this.meta, this.logout});
@@ -1960,12 +2188,17 @@ class SessionResumeCapabilities {
   Map<String, dynamic> toJson() => _$SessionResumeCapabilitiesToJson(this);
 }
 
+/// Agent support for remote Model Context Protocol (MCP) server transports. A missing transport flag defaults to `false`.
 @JsonSerializable()
 class McpCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Whether session setup accepts [HttpMcpServer] entries.
   @JsonKey(defaultValue: false)
   final bool http;
+
+  /// Whether session setup accepts [SseMcpServer] entries.
   @JsonKey(defaultValue: false)
   final bool sse;
   @JsonKey(defaultValue: false)
@@ -1984,14 +2217,21 @@ class McpCapabilities {
   Map<String, dynamic> toJson() => _$McpCapabilitiesToJson(this);
 }
 
+/// Content types the agent accepts in prompts. Text and resource links are always available. The optional flags default to `false`.
 @JsonSerializable()
 class PromptCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Whether prompts may include [AudioContentBlock] items.
   @JsonKey(defaultValue: false)
   final bool audio;
+
+  /// Whether prompts may include [ResourceContentBlock] items with embedded context.
   @JsonKey(defaultValue: false)
   final bool embeddedContext;
+
+  /// Whether prompts may include [ImageContentBlock] items.
   @JsonKey(defaultValue: false)
   final bool image;
 
@@ -2008,6 +2248,7 @@ class PromptCapabilities {
   Map<String, dynamic> toJson() => _$PromptCapabilitiesToJson(this);
 }
 
+/// Authentication choice advertised during initialization. `agent` uses [AuthenticateRequest]. `terminal` runs the configured agent program as a separate interactive process.
 @JsonSerializable()
 class AuthMethod {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -2017,10 +2258,16 @@ class AuthMethod {
   final String name;
   @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? description;
+
+  /// Authentication discriminator. An omitted value selects `agent`. Advertise `terminal` only when [AuthCapabilities.terminal] is enabled.
   @JsonKey(includeIfNull: false)
   final String? type;
+
+  /// Extra arguments appended to the client's agent launch command for terminal authentication.
   @JsonKey(includeIfNull: false)
   final List<String>? args;
+
+  /// Terminal-authentication environment values. A value here overrides the one with the same name in the client's agent launch configuration.
   @JsonKey(includeIfNull: false)
   final Map<String, String>? env;
 
@@ -2034,6 +2281,7 @@ class AuthMethod {
     this.env,
   });
 
+  /// Decodes an advertised method. If variant fields fail to decode, a valid common identifier and name can still produce an agent method.
   factory AuthMethod.fromJson(Map<String, dynamic> json) {
     try {
       if (json['type'] != 'terminal') return _$AuthMethodFromJson(json);
@@ -2070,13 +2318,18 @@ class AuthenticateResponse {
   Map<String, dynamic> toJson() => _$AuthenticateResponseToJson(this);
 }
 
+/// Creation result containing the identifier needed for subsequent session operations.
 @JsonSerializable()
 class NewSessionResponse {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
   final String sessionId;
+
+  /// Initial option state when the agent offers configurable session options.
   @JsonKey(includeIfNull: false)
   final List<SessionConfigOption>? configOptions;
+
+  /// Initial mode choices and selection when the agent offers session modes.
   final SessionModeState? modes;
   final SessionModelState? models;
 
@@ -2094,12 +2347,17 @@ class NewSessionResponse {
   Map<String, dynamic> toJson() => _$NewSessionResponseToJson(this);
 }
 
+/// Selectable modes and the active mode for a session.
 @JsonSerializable()
 class SessionModeState {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// The modes a client can offer when changing the session mode.
   @JsonKey(name: 'availableModes')
   final List<SessionMode> availableModes;
+
+  /// The ID in [availableModes] selected by the agent.
   @JsonKey(name: 'currentModeId')
   final String currentModeId;
 
@@ -2157,23 +2415,35 @@ class SessionModelState {
   Map<String, dynamic> toJson() => _$SessionModelStateToJson(this);
 }
 
+/// A session control advertised by the agent. Render it as a choice list or a boolean toggle according to [type].
 @JsonSerializable()
 class SessionConfigOption {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Option identifier sent as [SetSessionConfigOptionRequest.configId] when changing the value.
   final SessionConfigId id;
   final String name;
   @JsonKey(includeIfNull: false)
   final String? description;
+
+  /// Optional presentation hint. A missing or unrecognized category leaves the option usable.
   @JsonKey(includeIfNull: false)
   final String? category;
+
+  /// Control type, either `select` or `boolean`. The agent can send `boolean` after the client advertises [SessionConfigOptionsCapabilities.boolean].
   @JsonKey(defaultValue: 'select')
   final String type;
+
+  /// The selected value ID for `select`, or a Dart [bool] for `boolean`. Check [type] before interpreting this value.
   final Object currentValue;
+
+  /// Available choices for a `select` control. Required for `select` and absent for `boolean`.
   @JsonKey(includeIfNull: false)
   @SessionConfigSelectOptionsConverter()
   final SessionConfigSelectOptions? options;
 
+  /// Creates a control with `select` as the default [type]. Throws [ArgumentError] if [currentValue] or [options] do not match the type.
   SessionConfigOption({
     this.meta,
     required this.id,
@@ -2195,12 +2465,16 @@ class SessionConfigOption {
     );
   }
 
+  /// Decodes an option with an explicit wire `type`.
+  ///
+  /// Throws [ArgumentError] if `type` is missing or unsupported, or if the value type or presence of options conflicts with it. Malformed entries in an options list can throw [TypeError].
   factory SessionConfigOption.fromJson(Map<String, dynamic> json) =>
       _sessionConfigOptionFromJson(json);
 
   Map<String, dynamic> toJson() => _$SessionConfigOptionToJson(this);
 }
 
+/// The choices for a select control, represented by flat values or named groups.
 abstract class SessionConfigSelectOptions {}
 
 @JsonSerializable()
@@ -2235,6 +2509,8 @@ class GroupedSessionConfigSelectOptions extends SessionConfigSelectOptions {
 class SessionConfigSelectOption {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Choice ID used as [SessionConfigOption.currentValue] and sent when selecting this value.
   final SessionConfigValueId value;
   final String name;
   @JsonKey(includeIfNull: false)
@@ -2257,6 +2533,8 @@ class SessionConfigSelectOption {
 class SessionConfigSelectGroup {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Identifier for the group itself. Selection requests use the IDs of its individual choices.
   final SessionConfigGroupId group;
   final String name;
   final List<SessionConfigSelectOption> options;
@@ -2296,14 +2574,21 @@ class ModelInfo {
   Map<String, dynamic> toJson() => _$ModelInfoToJson(this);
 }
 
+/// Agent-reported information about a session returned by `session/list`.
 @JsonSerializable()
 class SessionInfo {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// The session's absolute working directory and base for relative paths.
   final String cwd;
   final SessionId sessionId;
   final String? title;
+
+  /// The time of the last activity, as an ISO 8601 string when supplied.
   final String? updatedAt;
+
+  /// The complete ordered list of additional absolute workspace roots reported by the agent. A missing or empty list reports no additional roots.
   @JsonKey(includeIfNull: false)
   final List<String>? additionalDirectories;
 
@@ -2355,10 +2640,13 @@ abstract class SessionStateResponseBase {
   });
 }
 
+/// One page of session records matching a [ListSessionsRequest].
 @JsonSerializable()
 class ListSessionsResponse {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Opaque token to pass as [ListSessionsRequest.cursor] for the next page. `null` marks the last page.
   final String? nextCursor;
   final List<SessionInfo> sessions;
 
@@ -2416,6 +2704,7 @@ class SetSessionModeResponse {
   Map<String, dynamic> toJson() => _$SetSessionModeResponseToJson(this);
 }
 
+/// The complete updated option state after a `session/set_config_option` request.
 @JsonSerializable()
 class SetSessionConfigOptionResponse {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -2430,10 +2719,15 @@ class SetSessionConfigOptionResponse {
   Map<String, dynamic> toJson() => _$SetSessionConfigOptionResponseToJson(this);
 }
 
+/// Optional token accounting carried by the Dart [PromptResponse.usage] extension.
+///
+/// The peer supplies each count. A `null` breakdown means that the peer supplied no count for that category.
 @JsonSerializable()
 class Usage {
   final int inputTokens;
   final int outputTokens;
+
+  /// Total token count reported by the peer as a separate value.
   final int totalTokens;
   final int? cachedReadTokens;
   final int? cachedWriteTokens;
@@ -2460,6 +2754,8 @@ class PromptResponse {
 
   /// Indicates why the agent stopped processing the turn.
   final StopReason stopReason;
+
+  /// Optional turn accounting used by the Dart extension. ACP v1 context-window usage is reported separately through [UsageUpdate].
   final Usage? usage;
 
   PromptResponse({this.meta, required this.stopReason, this.usage});
@@ -2470,11 +2766,16 @@ class PromptResponse {
   Map<String, dynamic> toJson() => _$PromptResponseToJson(this);
 }
 
+/// Session cost accumulated through the associated usage update.
 @JsonSerializable()
 class Cost {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Cumulative cost in the unit identified by [currency].
   final double amount;
+
+  /// ISO 4217 currency code for money, or another reported unit such as `credits`.
   final String currency;
 
   Cost({this.meta, required this.amount, required this.currency});
@@ -2510,6 +2811,7 @@ class WriteTextFileResponse {
   Map<String, dynamic> toJson() => _$WriteTextFileResponseToJson(this);
 }
 
+/// Text for the requested file range, which can include unsaved editor contents.
 @JsonSerializable()
 class ReadTextFileResponse {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -2524,8 +2826,10 @@ class ReadTextFileResponse {
   Map<String, dynamic> toJson() => _$ReadTextFileResponseToJson(this);
 }
 
+/// User decision returned for a [RequestPermissionRequest], either a selected option or cancellation.
 abstract class RequestPermissionOutcome {}
 
+/// Cancels the permission request without choosing an option, including when the prompt turn is cancelled.
 @JsonSerializable()
 class CancelledOutcome implements RequestPermissionOutcome {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -2547,6 +2851,8 @@ class SelectedOutcome implements RequestPermissionOutcome {
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'outcome')
   final String outcome;
+
+  /// ID of the option from the original request. The selected option can grant or deny permission.
   final String optionId;
 
   SelectedOutcome({
@@ -2576,10 +2882,13 @@ class RequestPermissionResponse {
   Map<String, dynamic> toJson() => _$RequestPermissionResponseToJson(this);
 }
 
+/// Identifies a newly started terminal. The command can continue running after this response.
 @JsonSerializable()
 class CreateTerminalResponse {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Identifier for subsequent terminal calls in this session. It becomes invalid when the terminal is released.
   final String terminalId;
 
   CreateTerminalResponse({this.meta, required this.terminalId});
@@ -2590,12 +2899,17 @@ class CreateTerminalResponse {
   Map<String, dynamic> toJson() => _$CreateTerminalResponseToJson(this);
 }
 
+/// Snapshot of the terminal's retained output, available while its command is running.
 @JsonSerializable()
 class TerminalOutputResponse {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
   final String output;
+
+  /// Process termination details when the command has finished. A running command has no status yet.
   final TerminalExitStatus? exitStatus;
+
+  /// Whether earlier output was dropped to honor the configured byte limit.
   final bool truncated;
 
   TerminalOutputResponse({
@@ -2611,11 +2925,14 @@ class TerminalOutputResponse {
   Map<String, dynamic> toJson() => _$TerminalOutputResponseToJson(this);
 }
 
+/// How a terminal command terminated. Signal termination can leave [exitCode] unset.
 @JsonSerializable()
 class TerminalExitStatus {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
   final int? exitCode;
+
+  /// Terminating signal when reported. A normal exit can supply only [exitCode].
   final String? signal;
 
   TerminalExitStatus({this.meta, this.exitCode, this.signal});
@@ -2743,14 +3060,21 @@ abstract class AgentRequest {}
 abstract class AgentResponse {}
 
 /// Optional annotations for the client. The client can use annotations to inform how objects are used or displayed
+/// Presentation and routing hints attached to content or resources.
 @JsonSerializable()
 class Annotations {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+
+  /// Intended recipients. Decoding keeps recognized roles from a mixed list.
   @JsonKey(fromJson: _decodeAudience)
   final List<Role>? audience;
+
+  /// Reported timestamp for the last modification of the underlying resource.
   @JsonKey(fromJson: _optionalString)
   final String? lastModified;
+
+  /// Relative importance for display. Larger values indicate higher priority.
   @JsonKey(fromJson: _optionalWireNumber)
   final double? priority;
 
@@ -2792,6 +3116,8 @@ class BlobResourceContents extends EmbeddedResourceResource {
   final Map<String, dynamic>? meta;
   @JsonKey(fromJson: _optionalString)
   final String? mimeType;
+
+  /// Base64-encoded resource bytes.
   final String blob;
   final String uri;
 
@@ -2857,6 +3183,7 @@ class ContentToolCallContent extends ToolCallContent {
   Map<String, dynamic> toJson() => _$ContentToolCallContentToJson(this);
 }
 
+/// An edit the client can display as a diff for an absolute file path.
 @JsonSerializable()
 class DiffToolCallContent extends ToolCallContent {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -2864,6 +3191,8 @@ class DiffToolCallContent extends ToolCallContent {
   @JsonKey(name: 'type', defaultValue: 'diff')
   final String type;
   final String newText;
+
+  /// File contents before the edit. `null` denotes a newly created file.
   @JsonKey(fromJson: _optionalString)
   final String? oldText;
   final String path;
@@ -2882,6 +3211,7 @@ class DiffToolCallContent extends ToolCallContent {
   Map<String, dynamic> toJson() => _$DiffToolCallContentToJson(this);
 }
 
+/// Displays output from an existing terminal in a tool call. Send this reference before releasing the terminal.
 @JsonSerializable()
 class TerminalToolCallContent extends ToolCallContent {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -2902,7 +3232,7 @@ class TerminalToolCallContent extends ToolCallContent {
   Map<String, dynamic> toJson() => _$TerminalToolCallContentToJson(this);
 }
 
-/// A display reference to another session, such as a subagent.
+/// A display reference to another session, such as a subagent. Requires [ClientCapabilities.subagents].
 @JsonSerializable()
 class SessionToolCallContent extends ToolCallContent {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -2935,11 +3265,11 @@ class ToolCallLocation {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
-  /// Optional line number within the file.
+  /// Optional 1-based line number within the file.
   @JsonKey(fromJson: _optionalToolCallLine)
   final int? line;
 
-  /// The file path being accessed or modified.
+  /// Absolute path of the file being accessed or modified.
   final String path;
 
   ToolCallLocation({this.meta, this.line, required this.path});
@@ -3071,10 +3401,10 @@ class SessionNotification {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
-  /// The ID of the session this update pertains to.
+  /// The enclosing session used for routing. In a [SubagentUpdate], its inner [SubagentUpdate.sessionId] identifies the child.
   final String sessionId;
 
-  /// The actual update content.
+  /// Payload selected by the wire `sessionUpdate` discriminator. Unrecognized variants become [UnknownSessionUpdate].
   @SessionUpdateConverter()
   final SessionUpdate update;
 
@@ -3090,6 +3420,7 @@ class SessionNotification {
   Map<String, dynamic> toJson() => _$SessionNotificationToJson(this);
 }
 
+/// Fragment of a user message, including messages replayed while loading a session.
 @JsonSerializable()
 class UserMessageChunkSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -3111,6 +3442,7 @@ class UserMessageChunkSessionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$UserMessageChunkSessionUpdateToJson(this);
 }
 
+/// Fragment of the agent's reply to append to its conversation transcript.
 @JsonSerializable()
 class AgentMessageChunkSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -3132,6 +3464,7 @@ class AgentMessageChunkSessionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$AgentMessageChunkSessionUpdateToJson(this);
 }
 
+/// Fragment of agent reasoning streamed separately from the user-facing reply.
 @JsonSerializable()
 class AgentThoughtChunkSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -3153,8 +3486,10 @@ class AgentThoughtChunkSessionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$AgentThoughtChunkSessionUpdateToJson(this);
 }
 
+/// Content of an agent notification carried in a [SessionNotification].
 abstract class SessionUpdate {}
 
+/// Announces a tool call in the session transcript. Follow-up [ToolCallUpdateSessionUpdate] messages refer to the same ID.
 @JsonSerializable()
 class ToolCallSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -3202,6 +3537,7 @@ class ToolCallSessionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$ToolCallSessionUpdateToJson(this);
 }
 
+/// Reports changes to an announced tool call. A supplied collection replaces the corresponding collection on the call.
 @JsonSerializable()
 class ToolCallUpdateSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -3220,6 +3556,8 @@ class ToolCallUpdateSessionUpdate extends SessionUpdate {
   final String? title;
   @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? name;
+
+  /// Matches [ToolCallSessionUpdate.toolCallId] in the same session.
   final String toolCallId;
 
   ToolCallUpdateSessionUpdate({
@@ -3241,6 +3579,7 @@ class ToolCallUpdateSessionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$ToolCallUpdateSessionUpdateToJson(this);
 }
 
+/// Replaces the session's checklist with the `plan` update. Each update carries the entire checklist.
 @JsonSerializable()
 class PlanSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
@@ -3256,6 +3595,7 @@ class PlanSessionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$PlanSessionUpdateToJson(this);
 }
 
+/// Announces the current set of commands available in the session.
 @JsonSerializable()
 class AvailableCommandsUpdateSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -3275,6 +3615,7 @@ class AvailableCommandsUpdateSessionUpdate extends SessionUpdate {
       _$AvailableCommandsUpdateSessionUpdateToJson(this);
 }
 
+/// Reports a change to the active mode. The mode ID refers to an available mode for this session.
 @JsonSerializable()
 class CurrentModeUpdateSessionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -3289,10 +3630,13 @@ class CurrentModeUpdateSessionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$CurrentModeUpdateSessionUpdateToJson(this);
 }
 
+/// A change to the set of configuration controls or their current values.
 @JsonSerializable()
 class ConfigOptionUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Complete updated option state. Replace the previously displayed list with this one.
   final List<SessionConfigOption> configOptions;
 
   ConfigOptionUpdate({this.meta, required this.configOptions});
@@ -3303,11 +3647,16 @@ class ConfigOptionUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$ConfigOptionUpdateToJson(this);
 }
 
+/// Partial update to the session's display title or last activity time.
+///
+/// Decoding represents both omitted fields and explicit clears as `null`.
 @JsonSerializable()
 class SessionInfoUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
   final String? title;
+
+  /// Updated last activity time as an ISO 8601 timestamp, when supplied.
   final String? updatedAt;
 
   SessionInfoUpdate({this.meta, this.title, this.updatedAt});
@@ -3318,12 +3667,19 @@ class SessionInfoUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$SessionInfoUpdateToJson(this);
 }
 
+/// Context-window usage and optional cumulative cost for a session.
 @JsonSerializable()
 class UsageUpdate extends SessionUpdate {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
+
+  /// Total context-window capacity in tokens.
   final int size;
+
+  /// Tokens currently occupying the context window.
   final int used;
+
+  /// Cumulative session cost when the agent reports it.
   final Cost? cost;
 
   UsageUpdate({this.meta, required this.size, required this.used, this.cost});
@@ -3334,8 +3690,10 @@ class UsageUpdate extends SessionUpdate {
   Map<String, dynamic> toJson() => _$UsageUpdateToJson(this);
 }
 
+/// A session update with an unrecognized discriminator, retained for forwarding or inspection.
 @JsonSerializable()
 class UnknownSessionUpdate extends SessionUpdate {
+  /// Original wire members, including the discriminator. Encoding the enclosing [SessionNotification] writes these members back as its update payload.
   final Map<String, dynamic> rawJson;
   UnknownSessionUpdate({required this.rawJson});
   factory UnknownSessionUpdate.fromJson(Map<String, dynamic> json) =>
@@ -3446,13 +3804,11 @@ List<Role>? _decodeAudience(Object? value) {
   if (value is! List) return null;
   return [
     for (final item in value)
-      if ($enumDecodeNullable(
-            _$RoleEnumMap,
-            item,
-            unknownValue: JsonKey.nullForUndefinedEnumValue,
-          )
-          case final role?)
-        role,
+      ?$enumDecodeNullable(
+        _$RoleEnumMap,
+        item,
+        unknownValue: JsonKey.nullForUndefinedEnumValue,
+      ),
   ];
 }
 

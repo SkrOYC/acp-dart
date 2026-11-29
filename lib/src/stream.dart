@@ -9,9 +9,13 @@ class AcpStream {
   static final _sendCallbacks =
       Expando<Future<void> Function(Map<String, dynamic>)>();
 
+  /// Incoming decoded JSON-RPC objects. A [Connection] subscribes to this stream and closes on an error or end of stream.
   final Stream<Map<String, dynamic>> readable;
+
+  /// Sink for outgoing JSON-RPC objects. Streamable HTTP and WebSocket adapters dispose their connection when this sink closes.
   final StreamSink<Map<String, dynamic>> writable;
 
+  /// Pairs incoming and outgoing message endpoints. A supplied [send] callback handles awaited writes. Without it, [AcpStream.send] enqueues messages directly in [writable].
   AcpStream({
     required this.readable,
     required this.writable,
@@ -20,7 +24,7 @@ class AcpStream {
     if (send != null) _sendCallbacks[this] = send;
   }
 
-  /// Writes a message, waiting for transport capacity when supported.
+  /// Sends a JSON-RPC object through the configured sender. Without a custom sender, the future completes after adding the message to [writable].
   Future<void> send(Map<String, dynamic> message) async {
     final send = _sendCallbacks[this];
     if (send == null) {
@@ -37,9 +41,9 @@ bool forwardsAcpSend(AcpStream stream, AcpStream transport) =>
 
 /// Creates an ACP stream over newline-delimited JSON byte streams.
 ///
-/// [maxMessageBytes] bounds an incoming line and fails the stream when exceeded.
-/// Set [maxLineBytes] to discard oversized lines and continue, with an optional
-/// [onParseError] callback. Omit [maxLineBytes] to use the default message limit.
+/// With [maxLineBytes], oversized lines are discarded and the optional [onParseError] receives an empty line. Otherwise, exceeding [maxMessageBytes] fails the read stream. Both limits count bytes.
+///
+/// Malformed JSON returns a JSON-RPC parse error. Closing the writable sink closes [output].
 AcpStream ndJsonStream(
   Stream<List<int>> input,
   StreamSink<List<int>> output, {
@@ -56,7 +60,7 @@ AcpStream ndJsonStream(
         '${jsonEncode({
           'jsonrpc': '2.0',
           'id': null,
-          'error': {'code': code, 'message': message, if (data != null) 'data': data},
+          'error': {'code': code, 'message': message, 'data': ?data},
         })}\n',
       ),
     );

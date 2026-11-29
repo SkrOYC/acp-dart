@@ -2,24 +2,17 @@
 
 A Dart SDK for the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). It lets Dart agents and clients exchange JSON-RPC messages over newline-delimited JSON (NDJSON), HTTP with server-sent events (SSE), and WebSocket streams.
 
-Version 0.6.0 targets stable ACP v1 and schema v1.35.0, as shipped by the default entry point of the official TypeScript SDK v2.12.0. Use `acpProtocolVersion` (`1`) when you initialize a connection. [TypeScript SDK v2.12.0](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)
+The 0.6 series targets stable ACP v1 and schema v1.35.0, as shipped by the default entry point of the official TypeScript SDK v2.12.0. Use `acpProtocolVersion` (`1`) when you initialize a connection. [TypeScript SDK v2.12.0](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)
 
 ## Install and run an example
 
 Add the package to a project that runs on the Dart VM with SDK `>=3.9.2 <4.0.0`.
 
 ```sh
-dart pub add "acp_dart:^0.6.0"
+dart pub add "acp_dart:^0.6.1"
 ```
 
-To run the examples from a source checkout, install dependencies and start the client.
-
-```sh
-dart pub get
-dart run example/client.dart
-```
-
-The client starts `example/agent.dart` as a subprocess. Enter a number when it requests permission. The example exchanges initialization, session, prompt, update, and permission messages. It simulates agent work, file operations, and terminal commands. [Example agent](example/agent.dart) · [Example client](example/client.dart)
+Try the SDK with the included Dart client and agent. [Run your first ACP session](example/README.md)
 
 ## Choose an API
 
@@ -75,7 +68,7 @@ Use `AcpCookieStore` to share affinity cookies across client transports. `Memory
 
 Failed JSON-RPC requests complete with `RequestError`, which exposes the protocol code, message, and optional data. In a request handler, throw `RequestError.sessionNotFound(sessionId)` for an unknown or inactive session. The client app and typed client wrappers treat this result as success for `session/close` and `session/delete`. Closing a connection rejects pending requests.
 
-`sendRequestWithCancellation` sends `$/cancel_request` when its cancellation future completes. By default, the caller waits for the peer's reply. Set `stopWaitingOnCancel: true` to complete locally with `-32800` and discard the eventual reply. `AppContext.request` and `ActiveSession.prompt` offer the same option. Incoming handlers can observe cancellation through `RequestContext`. Use `session/cancel` to stop a session turn.
+`sendRequestWithCancellation` sends `$/cancel_request` when its cancellation future succeeds while the request is pending. By default, the caller waits for the peer's reply. Set `stopWaitingOnCancel: true` to complete locally with `-32800` and discard the eventual reply. A failed cancellation future closes the connection. `AppContext.request` and `ActiveSession.prompt` offer the same option. Incoming handlers can observe cancellation through `RequestContext`. Use `session/cancel` to stop a session turn.
 
 ## Verify the package
 

@@ -953,10 +953,13 @@ class V15SuggestNesRequest {
   });
 }
 
+/// Complete content of an identified plan. ACP v1 uses [V15PlanItems] or [V15PlanMarkdown]. [V15PlanFile] preserves compatibility with early v1.5 peers.
 abstract class V15PlanUpdateContent {
   const V15PlanUpdateContent();
   String get type;
   V15Json toJson();
+
+  /// Decodes the plan variant selected by `type`. Throws [FormatException] for unsupported types.
   factory V15PlanUpdateContent.fromJson(V15Json json) {
     switch (json['type']) {
       case 'items':
@@ -971,9 +974,14 @@ abstract class V15PlanUpdateContent {
   }
 }
 
+/// A task in a structured plan, with its priority and current execution state.
 class V15PlanEntry {
   final String content;
+
+  /// Relative importance of the task on the wire. Valid values are `high`, `medium`, and `low`.
   final String priority;
+
+  /// Current execution state on the wire. Valid values are `pending`, `in_progress`, and `completed`.
   final String status;
   final Object? meta;
   final V15Json extras;
@@ -1010,8 +1018,12 @@ class V15PlanEntry {
   });
 }
 
+/// Structured checklist that replaces the plan with the same [planId] in this session.
 class V15PlanItems extends V15PlanUpdateContent {
+  /// Identifier scoped to the enclosing session. Reuse it when updating an existing plan.
   final String planId;
+
+  /// Complete checklist, with each entry's current status. Every update replaces all entries.
   final List<V15PlanEntry> entries;
   final Object? meta;
   final V15Json extras;
@@ -1023,6 +1035,8 @@ class V15PlanItems extends V15PlanUpdateContent {
   }) : extras = extras ?? {};
   @override
   String get type => 'items';
+
+  /// Decodes the checklist, skipping invalid entries. Throws [FormatException] when the required `entries` field is absent.
   factory V15PlanItems.fromJson(V15Json json) {
     json = _normalizePlanMeta(json);
     if (!json.containsKey('entries')) {
@@ -1077,13 +1091,20 @@ class V15PlanFile extends V15PlanUpdateContent {
   });
 }
 
-/// Markdown plan content with an optional absolute plan file path.
+/// Full Markdown replacement for the plan with the same [planId] in this session.
 class V15PlanMarkdown extends V15PlanUpdateContent {
+  /// Identifier scoped to the enclosing session. Reuse it when updating an existing plan.
   final String planId;
+
+  /// Complete Markdown text for display. Clients can use it even when the plan file is unavailable.
   final String content;
+
+  /// Optional absolute path to the plan file. Omitted and `null` paths both mean the plan has no file.
   final String? path;
   final Object? meta;
   final V15Json extras;
+
+  /// Creates a Markdown plan replacement. Supply the complete [content] and an absolute [path] when a file exists.
   V15PlanMarkdown({
     required this.planId,
     required this.content,
@@ -1125,6 +1146,7 @@ String _nesTriggerKind(Object? value) {
   throw FormatException('Invalid NES trigger kind');
 }
 
+/// Replaces an identified plan as a whole, including when its format changes.
 class V15PlanUpdate {
   final V15PlanUpdateContent plan;
   final Object? meta;
@@ -1224,7 +1246,9 @@ class V15CompactionSummaryChunk {
   });
 }
 
+/// Removes a previously reported plan from the enclosing session. Clients ignore IDs they do not recognize.
 class V15PlanRemoved {
+  /// ID of the plan to remove, scoped to the enclosing session.
   final String planId;
   final Object? meta;
   final V15Json extras;
@@ -1722,6 +1746,7 @@ typedef V15CloseNesResponse = V15ProviderMutationResponse;
 typedef V15SetProviderResponse = V15ProviderMutationResponse;
 typedef V15DisableProviderResponse = V15ProviderMutationResponse;
 
+/// The `plan_update` notification payload. Requires [ClientCapabilities.plan]. It creates or fully replaces a plan in the enclosing session.
 class PlanUpdateSessionUpdateV15 extends SessionUpdate {
   final V15PlanUpdate update;
   PlanUpdateSessionUpdateV15({required this.update});
@@ -1734,6 +1759,7 @@ class PlanUpdateSessionUpdateV15 extends SessionUpdate {
   V15Json toJson() => update.toJson();
 }
 
+/// The `plan_removed` notification payload. Requires [ClientCapabilities.plan]. It removes a plan by ID from the enclosing session.
 class PlanRemovedSessionUpdateV15 extends SessionUpdate {
   final V15PlanRemoved update;
   PlanRemovedSessionUpdateV15({required this.update});

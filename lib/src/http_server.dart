@@ -12,6 +12,7 @@ import 'stream_limits.dart';
 const _connectionHeader = 'Acp-Connection-Id';
 const _sessionHeader = 'Acp-Session-Id';
 
+/// Creates an agent for one transport connection. The supplied connection can send requests and notifications back to the client.
 typedef AcpAgentFactory = Agent Function(AgentSideConnection connection);
 typedef _ConnectAgent = AppContext? Function(AcpStream, Future<void>);
 
@@ -35,6 +36,7 @@ class AcpHttpServerLimits {
   /// Maximum wait for output capacity before closing a stalled connection.
   final Duration maxOutputStall;
 
+  /// Configures server limits. At bind time, [maxRequestBodyBytes] must be nonnegative, and the other limits must be positive.
   const AcpHttpServerLimits({
     this.maxRequestBodyBytes = 16 * 1024 * 1024,
     this.maxMessageBytes = acpDefaultMaxMessageBytes,
@@ -74,9 +76,15 @@ class AcpHttpServer {
   final math.Random _connectionIds = math.Random.secure();
   Future<void>? _closing;
 
+  /// The local address selected by the listening socket. A wildcard address represents all interfaces of the corresponding IP family.
   InternetAddress get address => _server.address;
+
+  /// The bound port. This reports the port assigned by the operating system when [bind] receives `0`.
   int get port => _server.port;
 
+  /// Starts listening for HTTP and WebSocket connections using exactly one of [agent], [createAgent], or [agentFactory].
+  ///
+  /// [agent] shares one app's handlers across all connections. [createAgent] and [agentFactory] are called once for each new ACP connection. Throws [ArgumentError] for an invalid provider combination or invalid [limits].
   static Future<AcpHttpServer> bind(
     Object address,
     int port, {
@@ -110,6 +118,7 @@ class AcpHttpServer {
     }, limits);
   }
 
+  /// Stops accepting requests and closes active ACP connections. Concurrent calls wait for the same shutdown.
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {

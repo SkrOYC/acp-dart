@@ -1,9 +1,6 @@
 /// Type-safe RPC unions for Agent Client Protocol messages.
 ///
-/// This library provides sealed union types that enable exhaustive handling
-/// of ACP requests, responses, and notifications. These unions allow you to
-/// work with ACP messages in a type-safe manner while supporting both
-/// standard protocol methods and custom extensions.
+/// Use the abstract unions to match typed payload variants by direction. A response decoder uses the original request method to select its result type.
 ///
 /// ## Key Types
 ///
@@ -17,7 +14,6 @@
 /// ## Benefits
 ///
 /// - **Type Safety**: Each message type is strongly typed with full IDE support
-/// - **Exhaustive Handling**: Pattern matching ensures all message types are handled
 /// - **Forward Compatibility**: Unknown methods are captured as extension types
 /// - **Method Discovery**: Automatic routing from JSON-RPC method names to typed objects
 ///
@@ -64,11 +60,7 @@ abstract class AgentNotificationUnion {
 
   Map<String, dynamic> toJson();
 
-  /// Deserializes a notification from JSON payload.
-  ///
-  /// Automatically detects the notification type and returns the
-  /// appropriate union variant. Unknown notifications are wrapped
-  /// in [AgentExtensionNotification].
+  /// Decodes an object payload as a session update. Other payload values are wrapped in [AgentExtensionNotification].
   static AgentNotificationUnion fromJson(dynamic payload) {
     if (payload is Map<String, dynamic>) {
       return SessionAgentNotification(SessionNotification.fromJson(payload));
@@ -896,14 +888,17 @@ const _clientMethods = <String>{
   'elicitation/complete',
 };
 
+/// Method names handled by an agent, including compatibility methods.
 class V15AgentMethods {
   static const Set<String> all = _agentMethods;
 }
 
+/// Method names handled by a client, including compatibility methods.
 class V15ClientMethods {
   static const Set<String> all = _clientMethods;
 }
 
+/// JSON payload retained when a compatibility decoder has no typed model for it.
 class V15RawJsonPayload {
   final Object? value;
   const V15RawJsonPayload(this.value);
@@ -1046,6 +1041,8 @@ Map<String, dynamic> _map(Object? value, String name) {
 class _Request {
   final Object? id;
   final String method;
+
+  /// Decoded request parameters. An untyped payload is exposed as a [V15RawJsonPayload].
   final Object? params;
   final bool isKnownMethod;
   final bool isExperimental;
@@ -1065,6 +1062,7 @@ class _Request {
   };
 }
 
+/// Compatibility decoder for requests sent by an agent to a client.
 class V15AgentRequest extends _Request {
   V15AgentRequest._(
     super.id,
@@ -1111,6 +1109,7 @@ class V15AgentRequest extends _Request {
   }
 }
 
+/// Compatibility decoder for requests sent by a client to an agent.
 class V15ClientRequest extends _Request {
   V15ClientRequest._(
     super.id,
@@ -1185,6 +1184,7 @@ class _Notification {
   };
 }
 
+/// Compatibility decoder for supported notifications sent by an agent. The message has no request ID.
 class V15AgentNotification extends _Notification {
   V15AgentNotification._(super.method, super.params, super.isKnownMethod);
   factory V15AgentNotification.fromJson(Map<String, dynamic> json) {
@@ -1210,6 +1210,7 @@ class V15AgentNotification extends _Notification {
   }
 }
 
+/// Compatibility decoder for supported notifications sent by a client. The message has no request ID.
 class V15ClientNotification extends _Notification {
   V15ClientNotification._(super.method, super.params, super.isKnownMethod);
   factory V15ClientNotification.fromJson(Map<String, dynamic> json) {
@@ -1330,6 +1331,7 @@ Object? _responseForMethod(String? method, Object? value) {
   }
 }
 
+/// Compatibility decoder for an agent's reply. Supply the original request method to decode its typed result.
 class V15AgentResponse extends _Response {
   V15AgentResponse._(super.id, super.result, super.error, [super._wireResult]);
   factory V15AgentResponse.fromJson(
@@ -1353,6 +1355,7 @@ class V15AgentResponse extends _Response {
   }
 }
 
+/// Compatibility decoder for a client's reply. Supply the original request method to decode its typed result.
 class V15ClientResponse extends _Response {
   V15ClientResponse._(super.id, super.result, super.error, [super._wireResult]);
   factory V15ClientResponse.fromJson(
