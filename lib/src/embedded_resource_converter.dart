@@ -7,18 +7,16 @@ class EmbeddedResourceResourceConverter
 
   @override
   EmbeddedResourceResource fromJson(Map<String, dynamic> json) {
-    // Check if it has the properties of TextResourceContents
-    if (json.containsKey('text') && json.containsKey('uri')) {
+    if (json['uri'] is! String) {
+      throw const FormatException('Expected an embedded resource URI');
+    }
+    if (json['text'] is String) {
       return TextResourceContents.fromJson(json);
     }
-    // Check if it has the properties of BlobResourceContents
-    else if (json.containsKey('blob') && json.containsKey('uri')) {
+    if (json['blob'] is String) {
       return BlobResourceContents.fromJson(json);
     }
-    // If it doesn't match any known type, throw an error
-    else {
-      throw Exception('Unknown EmbeddedResourceResource type');
-    }
+    throw const FormatException('Unknown EmbeddedResourceResource type');
   }
 
   @override

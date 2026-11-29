@@ -21,7 +21,7 @@ class ContentBlockConverter
       case 'resource':
         return ResourceContentBlock.fromJson(json);
       default:
-        throw Exception('Unknown ContentBlock type: $type');
+        throw FormatException('Unknown ContentBlock type: $type');
     }
   }
 

@@ -108,20 +108,20 @@ void main() {
       ]);
       expect(result.exitCode, 0, reason: result.stderr.toString());
       final inventory =
-          jsonDecode(result.stdout as String) as Map<String, dynamic>;
-      expect(inventory['protocolVersion'], acpProtocolVersion);
-      expect(agentMethods.values, containsAll(inventory['agent'] as List));
-      expect(clientMethods.values, containsAll(inventory['client'] as List));
+          jsonDecode(result.stdout as String) as Map<String, Object?>;
       expect(
-        protocolMethods.values,
-        containsAll(inventory['protocol'] as List),
+        inventory['protocolVersion'],
+        allOf(isA<int>(), equals(acpProtocolVersion)),
       );
+      _expectMethods(inventory, 'agent', agentMethods.values, 13);
+      _expectMethods(inventory, 'client', clientMethods.values, 11);
+      _expectMethods(inventory, 'protocol', protocolMethods.values, 1);
     },
     skip: publishedTypeScriptPeer.skipReason,
   );
 
   test(
-    'TypeScript 2.12.0 verifies Dart agent capabilities and session lifecycle',
+    'TypeScript 2.12.0 drives a Dart agent and verifies its callbacks',
     () async {
       final process = await Process.start('bun', [
         'run',
@@ -169,6 +169,7 @@ void main() {
             ),
             subagents: const SubagentCapabilities(),
             plan: PlanCapabilities(),
+            session: ClientSessionCapabilities(notices: NoticeCapabilities()),
           ),
         ),
       );
@@ -291,6 +292,18 @@ void main() {
           ),
         ),
         isA<PlanRemovedSessionUpdateV15>(),
+        isA<NoticeSessionUpdateV15>()
+            .having((update) => update.severity, 'severity', 'info')
+            .having(
+              (update) => update.title,
+              'title',
+              'TypeScript review notice',
+            )
+            .having(
+              (update) => update.description,
+              'description',
+              'The peer sent a notice.',
+            ),
       ]);
 
       final closed = await agent.closeSession(
@@ -318,4 +331,20 @@ void main() {
     skip: publishedTypeScriptPeer.skipReason,
     timeout: const Timeout(Duration(seconds: 30)),
   );
+}
+
+void _expectMethods(
+  Map<String, Object?> inventory,
+  String group,
+  Iterable<String> dartMethods,
+  int count,
+) {
+  final published = inventory[group];
+  final reason = 'TypeScript 2.12.0 stable v1 $group methods';
+  expect(published, isA<List<Object?>>(), reason: reason);
+  final methods = published as List<Object?>;
+  expect(methods, everyElement(isA<String>()), reason: reason);
+  expect(methods, hasLength(count), reason: reason);
+  expect(methods.toSet(), hasLength(count), reason: reason);
+  expect(dartMethods, containsAll(methods), reason: reason);
 }

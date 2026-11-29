@@ -17,21 +17,29 @@ Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.
 - Accept string values for `session/set_config_option` with missing or unrecognized type tags. The `boolean` tag requires a boolean value.
 - Treat `-32002` from `session/close` or `session/delete` as success in the client app and typed client wrappers. The requested final state already holds.
 - Require successful initialization before dispatching other requests when an `AgentApp` registers an initialize handler. `connectWith` ends when the peer closes while the operation is pending.
-- Reject a JSON-RPC batch with one `-32600` response on NDJSON or WebSocket and continue processing messages. The HTTP server replies with `400 Bad Request` and a JSON-RPC error for a batch POST.
+- Reject a JSON-RPC batch with one `-32600` response on NDJSON or WebSocket and continue processing messages. The HTTP server replies with `400 Bad Request` and a JSON-RPC error for a batch POST. The HTTP client skips batches in SSE events and continues reading the stream.
+- Omit unset `args` and `env` in `terminal/create` requests. For an MCP stdio server, omit `type` or set it to `stdio`. Explicit `null` and unknown MCP server types are invalid.
+- Manage `Acp-Connection-Id` and `Acp-Session-Id` inside the HTTP client. Values in `HttpStreamOptions.headers` for those two headers are ignored.
 - Apply configurable incoming message and server buffering limits. Use `maxMessageBytes` and `AcpHttpServerLimits` to adapt the defaults to your deployment.
 - Isolate request-scoped HTTP `POST` failures, session SSE conflicts, and session SSE end-of-stream errors so other sessions can continue.
 - Subscribe to a child session's SSE stream when the HTTP client receives a `subagent_update` announcement.
 
 ### Fixed
 
+- Advertise the `notices` capability under `session.notices` and decode it from that location. Use `ClientSessionCapabilities.notices` to configure it.
+- Decode valid content and plan entries alongside malformed siblings. Treat invalid optional metadata and annotations according to the stable schema defaults.
 - Run app-backed server connect handlers after the initialize reply, including with stream and context wrappers and delegated connections. Reject outbound agent messages that arrive ahead of the initialize reply. Close the network connection when the app closes its connection.
+- Preserve the result or error from a `connectWith` operation that explicitly closes its own context.
+- Include the method and error type or JSON-RPC code in notification failure diagnostics. These details are available without logging raw errors or message payloads.
 - End active SSE responses cleanly during normal server teardown. Mark detached SSE sockets as nonpersistent so clients open a fresh connection for later HTTP requests.
 - Reject awaited HTTP transport writes on fatal errors and after closure. Cancel in-flight writes and pending SSE opens before deleting the HTTP connection. Strip a UTF-8 byte order mark only at the start of an SSE stream.
+- Pin compatible devenv modules and provide Bun in the development shell for the TypeScript peer suite.
 
 ### Compatibility
 
 - The wire protocol version is `1`. Existing Dart connection classes, the `agentFactory` server option, and the earlier experimental v1 bindings remain available.
-- If you implement or override `Connection.sendRequestWithCancellation`, add the optional `stopWaitingOnCancel` named parameter to your implementation.
+- If you implement or override `Connection.sendRequestWithCancellation`, `AppContext.request`, or `ActiveSession.prompt`, add the optional `stopWaitingOnCancel` named parameter with a default of `false`. If your implementation forwards the call, forward the parameter too.
+- Use `ClientCapabilities(session: ClientSessionCapabilities(notices: ...))` in place of the deprecated top-level Dart `notices` argument.
 - If you implement `AcpStream`, add `send` to support awaited writes. The `AcpStream` constructor uses the writable sink by default.
 - Use stdio or WebSocket for child-scoped updates to TypeScript SDK v2.12.0 clients. Its HTTP client opens child SSE streams from response session IDs.
 

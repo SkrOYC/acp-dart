@@ -1,7 +1,15 @@
 # yaml-language-server: $schema=https://devenv.sh/devenv.schema.json
+require_version: ">=2.4.0"
+
 inputs:
+  devenv:
+    # The first upstream modules revision that reports version 2.4.0.
+    url: github:cachix/devenv/a5c34429421e077df6f8f133e502617bedc22206?dir=src/modules
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+  nixpkgs-bun:
+    # Bun 1.4 reads the peer harness lockfile. Keep the Dart pin independent.
+    url: github:NixOS/nixpkgs/5d2b81a7a3be3e2f832879028e4d60abbf58e9a0
 
 # If you're using non-OSS software, you can set allowUnfree to true.
 # allowUnfree: true

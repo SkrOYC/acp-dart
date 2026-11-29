@@ -37,7 +37,15 @@ class AppContext {
   Future<void>? get cancelled => _requestContext?.cancelled;
   Object? get cancelReason => _requestContext?.cancelReason;
 
-  void close([Object? error]) => _connection.close(error);
+  void close([Object? error]) {
+    final scope =
+        Zone.current[_operationCloseScopeKey] as _OperationCloseScope?;
+    if (scope == null) {
+      _connection.close(error);
+    } else {
+      scope.close(_connection, error);
+    }
+  }
 
   void _setReady(Future<void> ready) {
     _ready = ready;
@@ -594,17 +602,48 @@ class _QueuedSessionError {
   const _QueuedSessionError(this.error);
 }
 
+final _operationCloseScopeKey = Object();
+
+// Observe the public connection state so this also works with AppContext wrappers.
+class _OperationCloseScope {
+  final AppContext context;
+  final _parent =
+      Zone.current[_operationCloseScopeKey] as _OperationCloseScope?;
+  bool closedByOperation = false;
+
+  _OperationCloseScope(this.context);
+
+  void close(Connection connection, Object? error) {
+    final wasClosed = context.isClosed;
+    final parent = _parent;
+    if (parent == null) {
+      connection.close(error);
+    } else {
+      parent.close(connection, error);
+    }
+    if (!wasClosed && context.isClosed) closedByOperation = true;
+  }
+}
+
 Future<T> _runWhileConnected<T>(
   AppContext context,
   AppOperation<T> operation,
 ) async {
+  final closeScope = _OperationCloseScope(context);
   try {
-    return await Future.any<T>([
-      context.ready.then((_) {
-        if (context.isClosed) throw context.closeReason!;
-        return operation(context);
+    final result = context.ready.then<T>((_) {
+      if (context.isClosed) throw context.closeReason!;
+      return runZoned(
+        () => operation(context),
+        zoneValues: {_operationCloseScopeKey: closeScope},
+      );
+    });
+    return await Future.any([
+      result,
+      context.closed.then((_) {
+        if (closeScope.closedByOperation) return result;
+        throw context.closeReason!;
       }),
-      context.closed.then((_) => throw context.closeReason!),
     ]);
   } finally {
     context.close();

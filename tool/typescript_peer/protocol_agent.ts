@@ -158,6 +158,14 @@ async function sendUpdates(
     });
     await notify({ sessionUpdate: "plan_removed", planId: "plan-1" });
   }
+  if (capabilities?.session?.notices) {
+    await notify({
+      sessionUpdate: "notice",
+      severity: "info",
+      title: "TypeScript review notice",
+      description: "The peer sent a notice.",
+    });
+  }
 }
 
 async function exerciseCallbacks(

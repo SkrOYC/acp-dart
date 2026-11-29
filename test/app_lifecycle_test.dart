@@ -88,10 +88,14 @@ void main() {
             ListSessionsRequest.fromJson(value as Map<String, dynamic>),
         handler: (params, _) => ListSessionsResponse(sessions: []),
       )
-      ..onRequest('logout', (params, _) {
-        requests.add(params);
-        return <String, dynamic>{};
-      })
+      ..onRequestParsed<LogoutRequest, LogoutResponse>(
+        method: 'logout',
+        parse: (value) => LogoutRequest.fromJson(value as Map<String, dynamic>),
+        handler: (params, _) {
+          requests.add(params.toJson());
+          return LogoutResponse(meta: params.meta);
+        },
+      )
       ..onRequest('_echo', (params, _) => params);
     final context = app.connect(pair.agent);
     final replies = StreamIterator(pair.client.readable);
@@ -134,16 +138,109 @@ void main() {
     expect(invalid['error'], containsPair('code', -32602));
     final next = await request('session/list');
     expect(next['result'], containsPair('sessions', isEmpty));
-    expect(requests, [isEmpty, isEmpty]);
+    final malformed = await request(
+      'logout',
+      includeParams: true,
+      params: {'_meta': []},
+    );
+    expect(malformed['result'], isEmpty);
+    final metadata = {
+      '_meta': {'traceId': 'example'},
+    };
+    final valid = await request(
+      'logout',
+      includeParams: true,
+      params: metadata,
+    );
+    expect(valid['result'], metadata);
+    expect(requests, [isEmpty, isEmpty, isEmpty, metadata]);
+  });
+
+  test(
+    'client connectWith preserves the result after the callback closes',
+    () async {
+      final pair = _ByteStreams();
+      final peer = agent()
+          .onRequest('example/value', (_, _) => 42)
+          .connect(pair.agent);
+      addTearDown(() async {
+        peer.close();
+        await pair.close();
+      });
+
+      final result = await client().connectWith(pair.client, (context) async {
+        final value = await context.request<int>('example/value');
+        context.close();
+        await context.closed;
+        return value;
+      });
+      expect(result, 42);
+    },
+  );
+
+  test(
+    'agent connectWith preserves the callback error after it closes a wrapped context',
+    () async {
+      final pair = _ByteStreams();
+      final peer = client().connect(pair.client);
+      final closeReason = StateError('local close');
+      final operationError = StateError('callback failed');
+      addTearDown(() async {
+        peer.close();
+        await pair.close();
+      });
+
+      late final AppContext context;
+      final result = _WrappingAgent().connectWith(pair.agent, (
+        connected,
+      ) async {
+        context = connected;
+        context.close(closeReason);
+        await context.closed;
+        throw operationError;
+      });
+      await expectLater(result, throwsA(same(operationError)));
+      expect(context.closeReason, same(closeReason));
+    },
+  );
+
+  test('connectWith reports a failed startup handler and closes', () async {
+    final pair = _ByteStreams();
+    final peer = agent().connect(pair.agent);
+    final started = Completer<AppContext>();
+    final startup = Completer<void>();
+    final startupError = StateError('startup failed');
+    final app = client()
+      ..onConnect((context) {
+        started.complete(context);
+        return startup.future;
+      });
+    addTearDown(() async {
+      peer.close();
+      await pair.close();
+    });
+
+    final result = app.connectWith(pair.client, (_) {
+      fail('The operation must wait for successful startup');
+    });
+    final failure = expectLater(result, throwsA(same(startupError)));
+    final context = await started.future;
+    startup.completeError(startupError);
+    await failure;
+    await expectLater(context.ready, throwsA(same(startupError)));
+    await context.closed;
+    expect(context.closeReason, same(startupError));
   });
 
   test(
     'agent connectWith rejects if its peer reaches EOF during work',
     () async {
       final pair = _ByteStreams();
+      final peer = client().connect(pair.client);
       final started = Completer<AppContext>();
       final work = Completer<String>();
       final result = agent().connectWith(pair.agent, (context) {
+        peer.close();
         started.complete(context);
         return work.future;
       });
@@ -184,10 +281,79 @@ void main() {
       await pair.close();
     },
   );
+  test('connectWith reports a transport write failure during work', () async {
+    final pair = _ByteStreams();
+    final received = Completer<void>();
+    final peer = agent()
+        .onNotification('example/write', (_, _) => received.complete())
+        .connect(pair.agent);
+    final transmission = Completer<void>();
+    final work = Completer<void>();
+    final writeError = StateError('peer write failed');
+    final stream = AcpStream(
+      readable: pair.client.readable,
+      writable: pair.client.writable,
+      send: (message) async {
+        await pair.client.send(message);
+        await transmission.future;
+      },
+    );
+    addTearDown(() async {
+      peer.close();
+      await pair.close();
+    });
+
+    final result = client().connectWith(stream, (context) async {
+      await expectLater(
+        context.notify('example/write'),
+        throwsA(same(writeError)),
+      );
+      await work.future;
+    });
+    final failure = expectLater(result, throwsA(same(writeError)));
+    await received.future;
+    transmission.completeError(writeError);
+    await failure;
+    work.complete();
+  });
 }
 
 Matcher _requestError(int code) =>
     isA<RequestError>().having((error) => error.code, 'code', code);
+
+class _WrappingAgent extends AgentApp {
+  @override
+  AppContext connect(AcpStream stream) {
+    final context = super.connect(stream);
+    final wrapper = _LifecycleContextWrapper(context);
+    expect(wrapper.closed, isNot(same(context.closed)));
+    return wrapper;
+  }
+}
+
+class _LifecycleContextWrapper implements AppContext {
+  final AppContext _delegate;
+
+  _LifecycleContextWrapper(this._delegate);
+
+  @override
+  Future<void> get ready => _delegate.ready;
+
+  @override
+  Future<void> get closed async => await _delegate.closed;
+
+  @override
+  bool get isClosed => _delegate.isClosed;
+
+  @override
+  Object? get closeReason => _delegate.closeReason;
+
+  @override
+  void close([Object? error]) => _delegate.close(error);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _ByteStreams {
   final _agentInput = StreamController<List<int>>();

@@ -1,8 +1,11 @@
-{ pkgs, lib, config, inputs, ... }:
+{ pkgs, inputs, ... }:
 
 {
   # Dart SDK - https://devenv.sh/languages/dart/
   languages.dart.enable = true;
+
+  # Bun runs the TypeScript peer tests.
+  packages = [ inputs.nixpkgs-bun.legacyPackages.${pkgs.stdenv.hostPlatform.system}.bun ];
 
   # Development scripts
   scripts = {
@@ -15,7 +18,7 @@
   # Run on `devenv shell` entry
   enterShell = ''
     dart pub get
-    echo "Run 'devenv run test' to run tests"
+    echo "Run 'devenv test' to run tests"
   '';
 
   # Tests run with `devenv test`
