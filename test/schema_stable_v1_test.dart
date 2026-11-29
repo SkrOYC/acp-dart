@@ -80,6 +80,36 @@ void main() {
   });
 
   test(
+    'initialize defaults malformed metadata without dropping client info',
+    () {
+      const clientInfo = {
+        'name': 'test-client',
+        'version': '1.0',
+        'title': 'Test',
+      };
+      const metadata = {'_meta': 'opaque extension value'};
+      final nested = InitializeRequest.fromJson({
+        'protocolVersion': 1,
+        'clientInfo': {...clientInfo, '_meta': []},
+        '_meta': metadata,
+      });
+      expect(_wire(nested.toJson())['clientInfo'], clientInfo);
+      expect(nested.meta, metadata);
+
+      final outer = InitializeRequest.fromJson({
+        'protocolVersion': 1,
+        'clientInfo': {...clientInfo, '_meta': metadata},
+        '_meta': false,
+      });
+      expect(outer.toJson(), isNot(contains('_meta')));
+      expect(_wire(outer.toJson())['clientInfo'], {
+        ...clientInfo,
+        '_meta': metadata,
+      });
+    },
+  );
+
+  test(
     'the deprecated notice constructor argument writes the nested marker',
     () {
       final legacy = NoticeCapabilities(meta: {'source': 'legacy'});
@@ -618,6 +648,142 @@ void main() {
       {'traceId': 1},
     );
   });
+
+  for (final (method, decode) in [
+    (
+      'session/new',
+      (Map<String, dynamic> json) => NewSessionRequest.fromJson(json).toJson(),
+    ),
+    (
+      'session/load',
+      (Map<String, dynamic> json) => LoadSessionRequest.fromJson(json).toJson(),
+    ),
+    (
+      'session/resume',
+      (Map<String, dynamic> json) =>
+          ResumeSessionRequest.fromJson(json).toJson(),
+    ),
+  ]) {
+    test(
+      '$method keeps MCP servers and their entries with malformed metadata',
+      () {
+        const metadata = {'_meta': 'opaque extension value'};
+        const header = {'name': 'Accept', 'value': 'application/json'};
+        const tracedHeader = {
+          'name': 'Trace',
+          'value': 'test',
+          '_meta': metadata,
+        };
+        const env = {'name': 'MODE', 'value': 'test'};
+        const http = {
+          'type': 'http',
+          'name': 'http',
+          'url': 'https://example.test/mcp',
+        };
+        const sse = {
+          'type': 'sse',
+          'name': 'sse',
+          'url': 'https://example.test/events',
+        };
+        const stdio = {
+          'name': 'stdio',
+          'command': 'mcp-server',
+          'args': <String>[],
+        };
+        final decoded = decode({
+          'cwd': '/workspace',
+          if (method != 'session/new') 'sessionId': 'session',
+          'mcpServers': [
+            {
+              ...http,
+              'headers': [
+                {...header, '_meta': 1},
+                tracedHeader,
+              ],
+              '_meta': false,
+            },
+            {
+              ...sse,
+              'headers': [
+                {...header, '_meta': 'bad'},
+              ],
+              '_meta': [],
+            },
+            {
+              ...stdio,
+              'env': [
+                {...env, '_meta': false},
+              ],
+              '_meta': 'bad',
+            },
+          ],
+        });
+        expect(_wire(decoded)['mcpServers'], [
+          {
+            ...http,
+            'headers': [header, tracedHeader],
+          },
+          {
+            ...sse,
+            'headers': [header],
+          },
+          {
+            ...stdio,
+            'env': [env],
+          },
+        ]);
+      },
+    );
+  }
+
+  test('terminal/create keeps environment entries with malformed metadata', () {
+    const env = {'name': 'MODE', 'value': 'test'};
+    const tracedEnv = {
+      'name': 'LANG',
+      'value': 'C',
+      '_meta': {'trace': 'env'},
+    };
+    final request = CreateTerminalRequest.fromJson({
+      'sessionId': 'session',
+      'command': 'mcp-server',
+      'env': [
+        {...env, '_meta': []},
+        tracedEnv,
+      ],
+    });
+    expect(_wire(request.toJson())['env'], [env, tracedEnv]);
+  });
+
+  test('session/request_permission keeps options with malformed metadata', () {
+    const option = {'optionId': 'allow', 'name': 'Allow', 'kind': 'allow_once'};
+    final request = RequestPermissionRequest.fromJson({
+      'sessionId': 'session',
+      'toolCall': {'toolCallId': 'tool'},
+      'options': [
+        {...option, '_meta': true},
+      ],
+    });
+    expect(_wire(request.toJson())['options'], [option]);
+  });
+
+  test(
+    'elicitation/create keeps the requested schema with malformed metadata',
+    () {
+      const schema = {
+        'type': 'object',
+        'properties': {
+          'name': {'type': 'string'},
+        },
+      };
+      final request = CreateElicitationRequest.fromJson({
+        'mode': 'form',
+        'sessionId': 'session',
+        'message': 'Enter your name',
+        'requestedSchema': {...schema, '_meta': []},
+      });
+      expect(request.toJson()['requestedSchema'], schema);
+    },
+  );
 
   test('costs preserve valid extension metadata', () {
     const json = {

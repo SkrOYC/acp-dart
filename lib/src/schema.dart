@@ -146,7 +146,7 @@ enum StopReason {
 
 @JsonSerializable()
 class Implementation {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String name;
   final String? title;
@@ -167,7 +167,7 @@ class Implementation {
 
 @JsonSerializable()
 class InitializeRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'clientCapabilities', includeIfNull: false)
   final ClientCapabilities? clientCapabilities;
@@ -501,7 +501,7 @@ class SystemPrompt {
 
 @JsonSerializable()
 class HttpMcpServer extends McpServerBase {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(defaultValue: 'http')
   final String type;
@@ -527,7 +527,7 @@ class HttpMcpServer extends McpServerBase {
 
 @JsonSerializable()
 class SseMcpServer extends McpServerBase {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(defaultValue: 'sse')
   final String type;
@@ -553,7 +553,7 @@ class SseMcpServer extends McpServerBase {
 
 @JsonSerializable()
 class HttpHeader {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String name;
   final String value;
@@ -568,7 +568,7 @@ class HttpHeader {
 
 @JsonSerializable()
 class StdioMcpServer extends McpServerBase {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(readValue: _requiredDefaultNullList)
   final List<String> args;
@@ -594,7 +594,7 @@ class StdioMcpServer extends McpServerBase {
 
 @JsonSerializable()
 class EnvVariable {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String name;
   final String value;
@@ -739,7 +739,7 @@ class ElicitationSchema {
   final List<String>? required;
   @JsonKey(includeIfNull: false)
   final String? description;
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   ElicitationSchema({
     this.type,
@@ -1303,7 +1303,7 @@ class RequestPermissionRequest {
 
 @JsonSerializable()
 class PermissionOption {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'optionId')
   final String optionId;

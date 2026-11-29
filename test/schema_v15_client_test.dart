@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:acp_dart/src/schema_v15_client.dart';
+import 'package:acp_dart/acp_dart.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -211,5 +211,41 @@ void main() {
         'Attention',
       );
     });
+
+    test(
+      'session notices omit malformed optional description and metadata',
+      () {
+        const update = {
+          'sessionUpdate': 'notice',
+          'severity': 'future',
+          'title': 'Attention',
+        };
+        const validMeta = {'_meta': 'opaque extension value'};
+        final notice = SessionNotification.fromJson({
+          'sessionId': 'session',
+          'update': {...update, 'description': false, '_meta': validMeta},
+        });
+        expect(notice.update, isA<NoticeSessionUpdateV15>());
+        expect(notice.toJson()['update'], {...update, '_meta': validMeta});
+
+        final withDescription = NoticeSessionUpdateV15.fromJson({
+          ...update,
+          'description': 'Review this',
+          '_meta': [],
+        });
+        expect(withDescription.toJson(), {
+          ...update,
+          'description': 'Review this',
+        });
+        expect(
+          () => NoticeSessionUpdateV15.fromJson({...update, 'title': ''}),
+          throwsFormatException,
+        );
+        expect(
+          () => NoticeSessionUpdateV15.fromJson({...update, 'severity': false}),
+          throwsFormatException,
+        );
+      },
+    );
   });
 }
