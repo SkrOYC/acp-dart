@@ -1210,12 +1210,7 @@ class ClientSideConnection implements Agent {
 
   /// Creates a new client-side connection to an agent.
   ///
-  /// This establishes the communication channel between a client and agent
-  /// following the ACP specification.
-  ///
-  /// [toClient] - A function that creates a Client handler to process incoming agent requests
-  /// [stream] - The bidirectional message stream for communication. Typically created using
-  ///            ndJsonStream for stdio-based connections.
+  /// Calls [toAgent] to create the [Client] handler for incoming agent requests. Use [ndJsonStream] to create [stream] for a stdio connection.
   ClientSideConnection(
     Client Function(ClientSideConnection) toAgent,
     AcpStream stream,
@@ -1424,6 +1419,7 @@ class ClientSideConnection implements Agent {
     );
   }
 
+  /// Compatibility alias for [listSessions] (`session/list`).
   @override
   Future<ListSessionsResponse> unstableListSessions(
     ListSessionsRequest params,
@@ -1449,6 +1445,7 @@ class ClientSideConnection implements Agent {
     );
   }
 
+  /// Compatibility alias for [resumeSession] (`session/resume`).
   @override
   Future<ResumeSessionResponse> unstableResumeSession(
     ResumeSessionRequest params,
@@ -1700,9 +1697,7 @@ abstract class Agent {
   /// - Stream the entire conversation history back to the client via notifications
   Future<LoadSessionResponse>? loadSession(LoadSessionRequest params);
 
-  /// Lists existing sessions from the agent.
-  ///
-  /// **UNSTABLE:** This capability is not part of the spec yet, and may be removed or changed at any point.
+  /// Compatibility alias for [AgentV15Handler.listSessions] (`session/list`).
   Future<ListSessionsResponse>? unstableListSessions(
     ListSessionsRequest params,
   ) => null;
@@ -1713,9 +1708,7 @@ abstract class Agent {
   Future<ForkSessionResponse>? unstableForkSession(ForkSessionRequest params) =>
       null;
 
-  /// Resumes an existing session without replaying previous messages.
-  ///
-  /// **UNSTABLE:** This capability is not part of the spec yet, and may be removed or changed at any point.
+  /// Compatibility alias for [AgentV15Handler.resumeSession] (`session/resume`).
   Future<ResumeSessionResponse>? unstableResumeSession(
     ResumeSessionRequest params,
   ) => null;
@@ -1802,14 +1795,7 @@ abstract class AsyncDisposable {
   Future<void> dispose();
 }
 
-/// A handle for managing terminal operations within a session.
-///
-/// This class provides methods to interact with a terminal created by an agent,
-/// including getting output, waiting for completion, killing processes, and
-/// releasing resources.
-///
-/// Terminal handles are typically created by agents and provided to clients
-/// for terminal management operations.
+/// An agent-side handle for a terminal that the client manages within a session.
 class TerminalHandle implements AsyncDisposable {
   /// The unique identifier for this terminal instance.
   final String id;
@@ -1820,17 +1806,12 @@ class TerminalHandle implements AsyncDisposable {
   /// The connection used to send terminal-related requests.
   final Connection _connection;
 
-  /// Creates a new terminal handle.
-  ///
-  /// [id] - The unique terminal identifier
-  /// [sessionId] - The session this terminal belongs to
-  /// [connection] - The connection for sending requests
+  /// Creates a handle for terminal [id] in the given session and connection.
   TerminalHandle(this.id, this._sessionId, this._connection);
 
   /// Gets the current terminal output without waiting for the command to exit.
   ///
-  /// Returns the current stdout, stderr, and exit status if the command
-  /// has already completed.
+  /// Returns the available output and truncation status. The response can include an exit status if the command has finished.
   Future<TerminalOutputResponse> currentOutput() async {
     final result = await _connection.sendRequest<dynamic>(
       clientMethods['terminalOutput']!,
@@ -1840,10 +1821,7 @@ class TerminalHandle implements AsyncDisposable {
     return TerminalOutputResponse.fromJson(result as Map<String, dynamic>);
   }
 
-  /// Waits for the terminal command to complete and returns its exit status.
-  ///
-  /// This method blocks until the command finishes execution, then returns
-  /// the exit code that indicates the command's success or failure.
+  /// Completes when the terminal command exits, with its exit code or signal when available.
   Future<WaitForTerminalExitResponse> waitForExit() async {
     final result = await _connection.sendRequest<dynamic>(
       clientMethods['terminalWaitForExit']!,
@@ -1890,10 +1868,7 @@ class TerminalHandle implements AsyncDisposable {
         : ReleaseTerminalResponse.fromJson(result as Map<String, dynamic>);
   }
 
-  /// Disposes of the terminal handle and releases resources.
-  ///
-  /// This is the Dart equivalent of TypeScript's [Symbol.asyncDispose].
-  /// It ensures proper cleanup by calling release().
+  /// Disposes of the terminal handle by awaiting [release].
   @override
   Future<void> dispose() async {
     await release();

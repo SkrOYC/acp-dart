@@ -6,10 +6,10 @@ Version 0.6.0 targets stable ACP v1 and schema v1.35.0, as shipped by the defaul
 
 ## Install and run an example
 
-Add the package to a Dart project with Dart 3.9.2 or later.
+Add the package to a project that runs on the Dart VM with SDK `>=3.9.2 <4.0.0`.
 
 ```sh
-dart pub add acp_dart:^0.6.0
+dart pub add "acp_dart:^0.6.0"
 ```
 
 To run the examples from a source checkout, install dependencies and start the client.
@@ -19,7 +19,7 @@ dart pub get
 dart run example/client.dart
 ```
 
-The client starts `example/agent.dart` as a subprocess. Enter a number when it requests permission. The example exchanges initialization, session, prompt, update, and permission messages. [Example agent](example/agent.dart) · [Example client](example/client.dart)
+The client starts `example/agent.dart` as a subprocess. Enter a number when it requests permission. The example exchanges initialization, session, prompt, update, and permission messages. It simulates agent work, file operations, and terminal commands. [Example agent](example/agent.dart) · [Example client](example/client.dart)
 
 ## Choose an API
 

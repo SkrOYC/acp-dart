@@ -2,6 +2,8 @@
 
 The opt-in suite runs Dart against the published `@agentclientprotocol/sdk` v2.12.0 package. It uses the package's default stable ACP v1 entry point and its experimental transport adapters. [TypeScript SDK v2.12.0](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)
 
+Use Bun 1.4 or later to read the peer lockfile. Both suites were verified with Bun 1.4.4. [Bun 1.4 release notes](https://bun.sh/blog/bun-v1.4#bun-lock-is-now-lockfileversion-2)
+
 ## Run the stable peer suite
 
 From the Dart repository root, install the pinned TypeScript dependencies with Bun and run the Dart test suite.
@@ -27,17 +29,14 @@ To type-check the TypeScript harnesses, run `bun run --cwd tool/typescript_peer 
 
 ## Run the v1.5.0 compatibility suite
 
-Clone the official SDK at tag `v1.5.0` and install its dependencies with Bun. In these commands, `SDK_DIRECTORY` is the path to the local clone.
+From the Dart repository root, set `SDK_DIRECTORY` to the destination for the official SDK clone. You can use an absolute path or a path relative to the Dart repository root.
 
 ```sh
-git clone --branch v1.5.0 https://github.com/agentclientprotocol/typescript-sdk.git SDK_DIRECTORY
-bun install --cwd SDK_DIRECTORY --frozen-lockfile
-```
-
-From the Dart repository root, run the compatibility suite.
-
-```sh
-ACP_TYPESCRIPT_SDK_DIR=SDK_DIRECTORY dart test
+SDK_DIRECTORY=../typescript-sdk-v1.5.0
+git clone --branch v1.5.0 \
+    https://github.com/agentclientprotocol/typescript-sdk.git "$SDK_DIRECTORY"
+bun install --cwd "$SDK_DIRECTORY" --frozen-lockfile
+ACP_TYPESCRIPT_SDK_DIR="$SDK_DIRECTORY" dart test
 ```
 
 The v1.5.0 suite covers TypeScript to Dart over stdio and WebSocket and both directions over HTTP with SSE. Set both environment variables to run the stable and compatibility suites together. [v1.5.0 transport stress report](typescript_v15_stress_report.md)

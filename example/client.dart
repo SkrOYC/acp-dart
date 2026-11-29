@@ -176,7 +176,7 @@ Future<void> main() async {
     // Initialize the connection
     final initResult = await connection.initialize(
       InitializeRequest(
-        protocolVersion: 1,
+        protocolVersion: acpProtocolVersion,
         clientCapabilities: ClientCapabilities(
           fs: FileSystemCapability(readTextFile: true, writeTextFile: true),
           terminal: true,
@@ -188,21 +188,7 @@ Future<void> main() async {
 
     // Create a new session
     final sessionResult = await connection.newSession(
-      NewSessionRequest(
-        cwd: Directory.current.path,
-        mcpServers: [
-          HttpMcpServer(
-            name: 'docs',
-            url: 'https://example.com',
-            headers: const [],
-          ),
-          SseMcpServer(
-            name: 'events',
-            url: 'https://example.com/events',
-            headers: const [],
-          ),
-        ],
-      ),
+      NewSessionRequest(cwd: Directory.current.path, mcpServers: const []),
     );
 
     print('📝 Created session: ${sessionResult.sessionId}');
