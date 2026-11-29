@@ -259,6 +259,9 @@ class AgentApp {
     return this;
   }
 
+  /// Opens an agent connection on [stream].
+  ///
+  /// If you wrap a server's readable stream and writable sink, pass `send: stream.send` to the [AcpStream] constructor. This preserves awaited writes and lets [onConnect] handlers wait until the server writes the initialize reply.
   AppContext connect(AcpStream stream) {
     final initialize = agentMethods['initialize']!;
     var initialized = false;

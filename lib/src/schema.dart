@@ -1402,14 +1402,9 @@ class CreateTerminalRequest {
   /// Optional limit for terminal output bytes returned in responses.
   final int? outputByteLimit;
 
-  /// Request to create a new terminal and execute a command.
+  /// Describes a command to run in a terminal managed by the client.
   ///
-  /// Creates a new terminal session and executes the specified command.
-  /// Returns a TerminalHandle that can be used to monitor output,
-  /// wait for completion, or control the terminal.
-  ///
-  /// The terminal can also be embedded in tool calls by referencing its ID
-  /// in ToolCallContent with type "terminal".
+  /// The [CreateTerminalResponse] returns a terminal ID that can be used in later terminal requests or in tool-call content of type `terminal`.
   CreateTerminalRequest({
     this.meta,
     required this.sessionId,
@@ -2691,9 +2686,9 @@ class CancelNotification {
   Map<String, dynamic> toJson() => _$CancelNotificationToJson(this);
 }
 
-/// Protocol-level notification to cancel a specific in-flight JSON-RPC request.
+/// Protocol-level `$/cancel_request` notification for an in-flight JSON-RPC request.
 ///
-/// See protocol docs: [Request Cancellation](https://agentclientprotocol.com/protocol/draft/schema#cancelrequestnotification)
+/// See [Request cancellation](https://agentclientprotocol.com/protocol/v1/cancellation).
 @JsonSerializable()
 class CancelRequestNotification {
   @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)

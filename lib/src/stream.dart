@@ -5,19 +5,24 @@ import 'stream_limits.dart';
 
 /// A bidirectional stream of ACP messages.
 class AcpStream {
+  // External implementations do not inherit private instance fields.
+  static final _sendCallbacks =
+      Expando<Future<void> Function(Map<String, dynamic>)>();
+
   final Stream<Map<String, dynamic>> readable;
   final StreamSink<Map<String, dynamic>> writable;
-  final Future<void> Function(Map<String, dynamic>)? _send;
 
   AcpStream({
     required this.readable,
     required this.writable,
     Future<void> Function(Map<String, dynamic>)? send,
-  }) : _send = send;
+  }) {
+    if (send != null) _sendCallbacks[this] = send;
+  }
 
   /// Writes a message, waiting for transport capacity when supported.
   Future<void> send(Map<String, dynamic> message) async {
-    final send = _send;
+    final send = _sendCallbacks[this];
     if (send == null) {
       writable.add(message);
     } else {
@@ -28,7 +33,7 @@ class AcpStream {
 
 // Tear-offs from the same receiver and method compare equal.
 bool forwardsAcpSend(AcpStream stream, AcpStream transport) =>
-    stream._send == transport.send;
+    AcpStream._sendCallbacks[stream] == transport.send;
 
 /// Creates an ACP stream over newline-delimited JSON byte streams.
 ///

@@ -22,7 +22,7 @@ class ExampleAgent extends Agent {
   @override
   Future<InitializeResponse> initialize(InitializeRequest params) async {
     return InitializeResponse(
-      protocolVersion: 1,
+      protocolVersion: acpProtocolVersion,
       agentCapabilities: AgentCapabilities(loadSession: false),
       authMethods: const [],
     );

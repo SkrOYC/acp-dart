@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { resolve } from "node:path";
 import type { PreparedWebSocketUpgrade } from "@agentclientprotocol/sdk/experimental/server";
 import type * as V15 from "acp-sdk-v15";
 
@@ -185,10 +186,11 @@ export async function loadPeerSdk(): Promise<PeerSdk> {
     };
   }
 
-  const sdkRoot = process.env.ACP_TYPESCRIPT_SDK_DIR;
-  if (!sdkRoot) {
+  const sdkDirectory = process.env.ACP_TYPESCRIPT_SDK_DIR;
+  if (!sdkDirectory) {
     throw new Error("Set ACP_TYPESCRIPT_SDK_DIR to the v1.5.0 SDK checkout");
   }
+  const sdkRoot = resolve(sdkDirectory);
   const sdkTag = execFileSync(
     "git",
     ["-C", sdkRoot, "describe", "--tags", "--exact-match", "HEAD"],

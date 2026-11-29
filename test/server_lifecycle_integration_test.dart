@@ -83,11 +83,13 @@ class _Startup {
     bool delegate = false,
     bool wrapContext = false,
     bool lazyInput = false,
+    bool useInterfaceWrapper = false,
     void Function()? beforeConnect,
   }) : app = _DecoratingAgent(
          delegate: delegate ? agent() : null,
          wrapContext: wrapContext,
          lazyInput: lazyInput,
+         useInterfaceWrapper: useInterfaceWrapper,
          beforeConnect: beforeConnect,
        ) {
     (app.delegate ?? app)
@@ -129,6 +131,7 @@ class _DecoratingAgent extends AgentApp {
     this.afterConnect,
     this.wrapContext = false,
     this.lazyInput = false,
+    this.useInterfaceWrapper = false,
   });
 
   final AgentApp? delegate;
@@ -136,6 +139,7 @@ class _DecoratingAgent extends AgentApp {
   final void Function(AppContext)? afterConnect;
   final bool wrapContext;
   final bool lazyInput;
+  final bool useInterfaceWrapper;
   int connectCalls = 0;
   bool rejectNextConnect = false;
   final incomingMethods = <String>[];
@@ -154,7 +158,8 @@ class _DecoratingAgent extends AgentApp {
       }
       return message;
     });
-    final decorated = AcpStream(
+    final wrap = useInterfaceWrapper ? _StreamWrapper.new : AcpStream.new;
+    final decorated = wrap(
       readable: lazyInput
           ? _relay(readable)
           : (wrapContext ? readable.asBroadcastStream() : readable),
@@ -171,6 +176,25 @@ class _DecoratingAgent extends AgentApp {
 
 Stream<T> _relay<T>(Stream<T> source) async* {
   yield* source;
+}
+
+class _StreamWrapper implements AcpStream {
+  _StreamWrapper({
+    required this.readable,
+    required this.writable,
+    required Future<void> Function(Map<String, dynamic>) send,
+  }) : _write = send;
+
+  @override
+  final Stream<Map<String, dynamic>> readable;
+
+  @override
+  final StreamSink<Map<String, dynamic>> writable;
+
+  final Future<void> Function(Map<String, dynamic>) _write;
+
+  @override
+  Future<void> send(Map<String, dynamic> message) => _write(message);
 }
 
 class _SinkWrapper<T> implements StreamSink<T> {
@@ -277,18 +301,21 @@ Stream<Map<String, dynamic>> _sseMessages(HttpClientResponse response) => utf8
     .map((line) => jsonDecode(line.substring(6)) as Map<String, dynamic>);
 
 void main() {
-  for (final (useFactory, delegate, wrapContext, lazyInput) in [
-    (false, false, false, false),
-    (true, false, false, false),
-    (false, true, false, false),
-    (true, true, false, false),
-    (false, false, true, false),
-    (true, true, true, false),
-    (false, false, false, true),
-    (true, true, false, true),
-    (false, true, true, true),
-    (true, false, true, true),
-  ]) {
+  for (final (useFactory, delegate, wrapContext, lazyInput, useInterfaceWrapper)
+      in [
+        (false, false, false, false, false),
+        (true, false, false, false, false),
+        (false, true, false, false, false),
+        (true, true, false, false, false),
+        (false, false, true, false, false),
+        (true, true, true, false, false),
+        (false, false, false, true, false),
+        (true, true, false, true, false),
+        (false, true, true, true, false),
+        (true, false, true, true, false),
+        (false, false, true, false, true),
+        (true, true, false, true, true),
+      ]) {
     final binding = useFactory ? 'createAgent' : 'agent';
     final input = delegate ? 'delegates a wrapped stream' : 'wraps its stream';
     final override = switch ((wrapContext, lazyInput)) {
@@ -297,13 +324,17 @@ void main() {
       (false, true) => '$input with a lazy input relay',
       _ => input,
     };
+    final wrapper = useInterfaceWrapper
+        ? ' using an AcpStream implementation'
+        : '';
     test(
-      'HTTP $binding binding preserves startup for an app that $override',
+      'HTTP $binding binding preserves startup for an app that $override$wrapper',
       () async {
         final startup = _Startup(
           delegate: delegate,
           wrapContext: wrapContext,
           lazyInput: lazyInput,
+          useInterfaceWrapper: useInterfaceWrapper,
         );
         final peer = _HttpPeer(
           await _serve(startup.app, useFactory: useFactory),
@@ -344,12 +375,13 @@ void main() {
     );
 
     test(
-      'WebSocket $binding binding preserves startup for an app that $override',
+      'WebSocket $binding binding preserves startup for an app that $override$wrapper',
       () async {
         final startup = _Startup(
           delegate: delegate,
           wrapContext: wrapContext,
           lazyInput: lazyInput,
+          useInterfaceWrapper: useInterfaceWrapper,
         );
         final server = await _serve(startup.app, useFactory: useFactory);
         final socket = await WebSocket.connect(_uri(server, 'ws').toString());
@@ -385,7 +417,7 @@ void main() {
   }
 
   test(
-    'a direct connection opened by an override starts during the handshake',
+    'a direct AcpStream implementation starts during the server handshake',
     () async {
       final directInput = StreamController<Map<String, dynamic>>();
       final directOutput = StreamController<Map<String, dynamic>>();
@@ -403,9 +435,10 @@ void main() {
         delegate: true,
         beforeConnect: () {
           direct = directApp.connect(
-            AcpStream(
+            _StreamWrapper(
               readable: directInput.stream,
               writable: directOutput.sink,
+              send: (message) async => directOutput.add(message),
             ),
           );
         },

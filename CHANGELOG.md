@@ -13,8 +13,8 @@ Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.
 ### Changed
 
 - Accept omitted or `null` parameters for `logout` and `session/list`. Normalize explicit `null` lists in session and terminal requests.
-- Reject `fs/read_text_file` requests when `line` or `limit` is outside the unsigned 32-bit integer range. Require `terminal/create` `outputByteLimit` to be a nonnegative integer that fits in a Dart `int`. Invalid inputs return `-32602` when decoded by a request handler.
-- Accept string values for `session/set_config_option` with missing or unrecognized type tags. The `boolean` tag requires a boolean value.
+- Reject `fs/read_text_file` requests when `line` or `limit` is outside the unsigned 32-bit integer range. When supplied, `terminal/create` `outputByteLimit` must be a nonnegative integer that fits in a Dart `int`. Invalid inputs return `-32602` when decoded by a request handler.
+- Decode `session/set_config_option` requests with string values and missing or unrecognized type tags. The `boolean` tag requires a boolean value.
 - Treat `-32002` from `session/close` or `session/delete` as success in the client app and typed client wrappers. The requested final state already holds.
 - Require successful initialization before dispatching other requests when an `AgentApp` registers an initialize handler. `connectWith` ends when the peer closes while the operation is pending.
 - Reject a JSON-RPC batch with one `-32600` response on NDJSON or WebSocket and continue processing messages. The HTTP server replies with `400 Bad Request` and a JSON-RPC error for a batch POST. The HTTP client skips batches in SSE events and continues reading the stream.
@@ -41,7 +41,7 @@ Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.
 - The wire protocol version is `1`. Existing Dart connection classes, the `agentFactory` server option, and the earlier experimental v1 bindings remain available.
 - If you implement or override `Connection.sendRequestWithCancellation`, `AppContext.request`, or `ActiveSession.prompt`, add the optional `stopWaitingOnCancel` named parameter with a default of `false`. If your implementation forwards the call, forward the parameter too.
 - Use `ClientCapabilities(session: ClientSessionCapabilities(notices: ...))` in place of the deprecated top-level Dart `notices` argument.
-- If you implement `AcpStream`, add `send` to support awaited writes. The `AcpStream` constructor uses the writable sink by default.
+- If you implement `AcpStream`, add `send` to support awaited writes. When wrapping both transport endpoints in an app-backed server, construct an `AcpStream` with `send: stream.send` to preserve awaited writes and startup ordering. The `AcpStream` constructor uses the writable sink by default.
 - Use stdio or WebSocket for child-scoped updates to TypeScript SDK v2.12.0 clients. Its HTTP client opens child SSE streams from response session IDs.
 
 ## 0.5.0
