@@ -3059,7 +3059,6 @@ abstract class AgentRequest {}
 /// All possible responses that an agent can send to a client.
 abstract class AgentResponse {}
 
-/// Optional annotations for the client. The client can use annotations to inform how objects are used or displayed
 /// Presentation and routing hints attached to content or resources.
 @JsonSerializable()
 class Annotations {

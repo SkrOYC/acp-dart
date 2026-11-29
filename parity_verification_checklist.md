@@ -1,6 +1,6 @@
 # ACP parity verification checklist
 
-Use this checklist before publishing a package release. The reference for 0.6.0 is stable ACP v1, schema v1.35.0. [TypeScript SDK v2.12.0](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)
+Use this checklist before publishing a package release. The reference for the 0.6 series is stable ACP v1, schema v1.35.0. [TypeScript SDK v2.12.0](https://github.com/agentclientprotocol/typescript-sdk/tree/v2.12.0)
 
 ## Verify methods and payloads
 
