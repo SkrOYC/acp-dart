@@ -6,7 +6,7 @@ import 'package:test/test.dart';
 
 void main() {
   test(
-    'agent initializes over NDJSON with malformed request metadata',
+    'agent initializes over NDJSON with malformed request metadata and title',
     () async {
       final peer = _Peer();
       addTearDown(peer.close);
@@ -19,7 +19,12 @@ void main() {
         'method': 'initialize',
         'params': {
           'protocolVersion': 1,
-          'clientInfo': {'name': 'test-client', 'version': '1.0', '_meta': []},
+          'clientInfo': {
+            'name': 'test-client',
+            'version': '1.0',
+            'title': false,
+            '_meta': [],
+          },
           '_meta': false,
         },
       });
@@ -31,7 +36,36 @@ void main() {
       expect(agent.request.meta, isNull);
       expect(agent.request.clientInfo?.name, 'test-client');
       expect(agent.request.clientInfo?.version, '1.0');
+      expect(agent.request.clientInfo?.title, isNull);
       expect(agent.request.clientInfo?.meta, isNull);
+    },
+  );
+
+  test(
+    'client initializes over NDJSON with malformed response fields',
+    () async {
+      final peer = _Peer();
+      addTearDown(peer.close);
+      final client = ClientSideConnection((_) => _Client(), peer.stream);
+      final initializing = client.initialize(
+        InitializeRequest(protocolVersion: 1),
+      );
+      final request = await peer.next();
+      expect(request['method'], 'initialize');
+      peer.respond(request, {
+        'protocolVersion': 1,
+        'agentInfo': {'name': 'missing-version'},
+        '_meta': [],
+        'authMethods': [
+          false,
+          {'id': 'login', 'name': 'Log in'},
+        ],
+      });
+      final response = await initializing;
+      expect(response.protocolVersion, 1);
+      expect(response.agentInfo, isNull);
+      expect(response.meta, isNull);
+      expect(response.authMethods.single.id, 'login');
     },
   );
 
@@ -101,7 +135,9 @@ void main() {
     'client dispatches elicitation create and complete over NDJSON',
     () async {
       final peer = _Peer();
-      ClientSideConnection((_) => _Client(), peer.stream);
+      addTearDown(peer.close);
+      final client = _Client();
+      ClientSideConnection((_) => client, peer.stream);
       peer.send({
         'jsonrpc': '2.0',
         'id': 1,
@@ -109,6 +145,7 @@ void main() {
         'params': {
           'mode': 'url',
           'sessionId': 's1',
+          'toolCallId': false,
           'elicitationId': 'e1',
           'url': 'https://example.test',
           'message': 'Continue?',
@@ -122,6 +159,41 @@ void main() {
           'content': {'ok': true},
         },
       });
+      expect(client.elicitationRequest?.toolCallId, isNull);
+      peer.send({
+        'jsonrpc': '2.0',
+        'id': 2,
+        'method': 'elicitation/create',
+        'params': {
+          'mode': 'form',
+          'sessionId': 's1',
+          'toolCallId': false,
+          'message': 'Enter your name',
+          'requestedSchema': {
+            'type': [],
+            'title': 7,
+            'description': false,
+            'properties': {
+              'name': {'type': 'string'},
+            },
+          },
+        },
+      });
+      expect(await peer.next(), {
+        'jsonrpc': '2.0',
+        'id': 2,
+        'result': {
+          'action': 'accept',
+          'content': {'ok': true},
+        },
+      });
+      expect(client.elicitationRequest?.toolCallId, isNull);
+      expect(client.elicitationRequest?.requestedSchema?.toJson(), {
+        'type': 'object',
+        'properties': {
+          'name': {'type': 'string'},
+        },
+      });
       peer.send({
         'jsonrpc': '2.0',
         'method': 'elicitation/complete',
@@ -129,7 +201,6 @@ void main() {
       });
       await Future<void>.delayed(Duration.zero);
       expect((_clientCompletion).isCompleted, isTrue);
-      await peer.close();
     },
   );
 
@@ -773,6 +844,8 @@ class _ExperimentalAgent extends _SupportedAgent {
 }
 
 class _Client extends Client with ClientV15Handler {
+  CreateElicitationRequest? elicitationRequest;
+
   @override
   Future<RequestPermissionResponse> requestPermission(
     RequestPermissionRequest params,
@@ -818,7 +891,11 @@ class _Client extends Client with ClientV15Handler {
   @override
   Future<CreateElicitationResponse> createElicitation(
     CreateElicitationRequest params,
-  ) async => CreateElicitationResponse.accept(content: {'ok': true});
+  ) async {
+    elicitationRequest = params;
+    return CreateElicitationResponse.accept(content: {'ok': true});
+  }
+
   @override
   Future<void> completeElicitation(
     CompleteElicitationNotification params,
