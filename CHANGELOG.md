@@ -28,7 +28,7 @@ Targets stable ACP v1 and schema v1.35.0 from the official TypeScript SDK v2.12.
 
 - Advertise the `notices` capability under `session.notices` and decode it from that location. Use `ClientSessionCapabilities.notices` to configure it.
 - Decode valid content and plan entries alongside malformed siblings. Treat invalid optional metadata and annotations according to the stable schema defaults.
-- Retain valid initialization payloads, authentication methods, and elicitation forms when optional fields are malformed. Require form properties to be schema objects with a string `type`.
+- Retain valid initialization payloads, authentication methods, and elicitation forms when optional fields are malformed. Validate `requestedSchema` only in form mode and require its properties to be schema objects with a string `type`. Preserve opaque fields in custom elicitation modes.
 - Run app-backed server connect handlers after the initialize reply, including with stream and context wrappers and delegated connections. Reject outbound agent messages that arrive ahead of the initialize reply. Close the network connection when the app closes its connection.
 - Preserve the result or error from a `connectWith` operation that explicitly closes its own context.
 - Include the method and error type or JSON-RPC code in notification failure diagnostics. These details are available without logging raw errors or message payloads.

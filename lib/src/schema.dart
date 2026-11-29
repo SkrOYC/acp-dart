@@ -808,39 +808,39 @@ class CreateElicitationRequest {
     if (scopeFields != 1) {
       throw ArgumentError('Elicitation request requires exactly one scope');
     }
-    final known = {
-      'mode',
-      'sessionId',
-      'toolCallId',
-      'requestId',
-      'elicitationId',
-      'url',
-      'message',
-      'requestedSchema',
-      '_meta',
-    };
-    final extras = Map<String, dynamic>.fromEntries(
-      json.entries.where((entry) => !known.contains(entry.key)),
-    );
     final mode = json['mode'] as String;
     final sessionId = json['sessionId'] as String?;
+    final isForm = mode == 'form';
+    final isUrl = mode == 'url';
+    final commonFields = {
+      'mode',
+      'sessionId',
+      if (sessionId != null) 'toolCallId',
+      'requestId',
+      'message',
+      '_meta',
+    };
     return CreateElicitationRequest(
       mode: mode,
       sessionId: sessionId,
-      toolCallId: sessionId != null && (mode == 'form' || mode == 'url')
-          ? _optionalString(json['toolCallId'])
-          : json['toolCallId'] as String?,
-      requestId: json['requestId'],
-      elicitationId: json['elicitationId'] as String?,
-      url: json['url'] as String?,
-      message: json['message'] as String,
-      requestedSchema: json['requestedSchema'] == null
+      toolCallId: sessionId == null
           ? null
-          : ElicitationSchema.fromJson(
+          : _optionalString(json['toolCallId']),
+      requestId: json['requestId'],
+      elicitationId: isUrl ? json['elicitationId'] as String? : null,
+      url: isUrl ? json['url'] as String? : null,
+      message: json['message'] as String,
+      requestedSchema: isForm && json['requestedSchema'] != null
+          ? ElicitationSchema.fromJson(
               Map<String, dynamic>.from(json['requestedSchema'] as Map),
-            ),
+            )
+          : null,
       meta: _optionalWireObject(json['_meta']),
-      extensionFields: extras,
+      extensionFields: isForm || isUrl
+          ? {}
+          : Map<String, dynamic>.fromEntries(
+              json.entries.where((entry) => !commonFields.contains(entry.key)),
+            ),
       requestIdSpecified: json.containsKey('requestId'),
     );
   }

@@ -883,6 +883,67 @@ void main() {
     expect(_wire(request.toJson())['options'], [option]);
   });
 
+  test('elicitation/create URL mode only decodes URL and scope fields', () {
+    const url = {
+      'mode': 'url',
+      'requestId': null,
+      'elicitationId': 'elicitation-1',
+      'url': 'https://example.test/auth',
+      'message': 'Connect an account',
+    };
+    final request = CreateElicitationRequest.fromJson({
+      ...url,
+      'requestedSchema': {
+        'type': 'service',
+        'properties': {'custom': false},
+      },
+    });
+    expect(request.requestedSchema, isNull);
+    expect(_wire(request.toJson()), url);
+  });
+
+  test('elicitation/create form mode ignores URL fields', () {
+    const form = {
+      'mode': 'form',
+      'sessionId': 'session',
+      'message': 'Enter your name',
+      'requestedSchema': {
+        'type': 'object',
+        'properties': {
+          'name': {'type': 'string'},
+        },
+      },
+    };
+    final request = CreateElicitationRequest.fromJson({
+      ...form,
+      'elicitationId': [],
+      'url': false,
+    });
+    expect(_wire(request.toJson()), form);
+  });
+
+  test('elicitation/create custom mode preserves opaque extension fields', () {
+    const extensions = {
+      'requestedSchema': {
+        'type': 'service',
+        'properties': {'custom': false},
+      },
+      'elicitationId': [],
+      'url': false,
+      'toolCallId': {'vendor': true},
+    };
+    const payload = {
+      'mode': '_vendor_mode',
+      'requestId': null,
+      'message': 'Custom prompt',
+      ...extensions,
+    };
+    final request = CreateElicitationRequest.fromJson(payload);
+    expect(request.requestedSchema, isNull);
+    expect(request.extensionFields, extensions);
+    expect(_wire(request.toJson()), payload);
+  });
+
   test(
     'elicitation/create keeps the form schema with malformed optional fields',
     () {
