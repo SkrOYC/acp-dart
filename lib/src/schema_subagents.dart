@@ -1,6 +1,8 @@
 part of 'schema.dart';
 
-/// Advertises support for child sessions and inter-session messages.
+/// Client support for restricted child sessions and inter-session messages.
+///
+/// An empty object under [ClientCapabilities.subagents] advertises support. Child associations and inter-session updates require that capability.
 @JsonSerializable()
 class SubagentCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -14,12 +16,13 @@ class SubagentCapabilities {
   Map<String, dynamic> toJson() => _$SubagentCapabilitiesToJson(this);
 }
 
-/// Actions that the client can initiate for a specific child session.
+/// Client-initiated changes permitted for one child session. A child requires its own capabilities even when the agent supports the same operation on ordinary sessions.
 @JsonSerializable(explicitToJson: true)
 class SubagentSessionCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
 
+  /// Permits `session/cancel` for this child's current work without closing the session. A `null` value disables this action.
   @JsonKey(includeIfNull: false)
   final SessionCancelCapabilities? cancel;
 
@@ -33,7 +36,7 @@ class SubagentSessionCapabilities {
   Map<String, dynamic> toJson() => _$SubagentSessionCapabilitiesToJson(this);
 }
 
-/// Allows the client to cancel work in the child session.
+/// Capability marker for cancelling a child's current work without ending the session. An empty object enables cancellation.
 @JsonSerializable()
 class SessionCancelCapabilities {
   @JsonKey(name: '_meta', includeIfNull: false)
@@ -49,7 +52,7 @@ class SessionCancelCapabilities {
   Map<String, dynamic> toJson() => _$SessionCancelCapabilitiesToJson(this);
 }
 
-/// A snapshot of a child session's foreground work.
+/// Complete snapshot of a child session's foreground work. An idle child can be given more work and may still emit background updates.
 sealed class StateUpdate {
   final Map<String, dynamic>? meta;
 
@@ -57,6 +60,7 @@ sealed class StateUpdate {
 
   String get state;
 
+  /// Decodes known states and preserves unrecognized state strings and their fields as [CustomStateUpdate]. Throws [FormatException] if `state` is missing or is not a string.
   factory StateUpdate.fromJson(Map<String, dynamic> json) {
     final meta = _optionalWireObject(json['_meta']);
     return switch (json['state']) {
@@ -75,6 +79,7 @@ sealed class StateUpdate {
   };
 }
 
+/// Foreground work is in progress for the child.
 class RunningStateUpdate extends StateUpdate {
   const RunningStateUpdate({super.meta});
 
@@ -82,6 +87,7 @@ class RunningStateUpdate extends StateUpdate {
   String get state => 'running';
 }
 
+/// Foreground work is blocked until the user takes an action.
 class RequiresActionStateUpdate extends StateUpdate {
   const RequiresActionStateUpdate({super.meta});
 
@@ -89,7 +95,7 @@ class RequiresActionStateUpdate extends StateUpdate {
   String get state => 'requires_action';
 }
 
-/// The agent can't determine the child's current foreground activity.
+/// The agent can't confirm the child's foreground activity. A previously reported state can still be shown as last known. This snapshot leaves work, requests, and capabilities in place.
 class UnknownStateUpdate extends StateUpdate {
   const UnknownStateUpdate({super.meta});
 
@@ -101,6 +107,8 @@ class UnknownStateUpdate extends StateUpdate {
 class CustomStateUpdate extends StateUpdate {
   @override
   final String state;
+
+  /// Unmodifiable copy of the custom state fields. Re-encoding uses [state] as the discriminator.
   final Map<String, dynamic> fields;
 
   CustomStateUpdate({required this.state, required Map<String, dynamic> fields})
@@ -111,9 +119,12 @@ class CustomStateUpdate extends StateUpdate {
   Map<String, dynamic> toJson() => {...fields, 'state': state};
 }
 
-/// A child that is no longer running foreground work.
+/// The child has no active foreground work and remains available for further delegation.
 class IdleStateUpdate extends StateUpdate {
+  /// Why foreground work ended. `null` means no reason was reported. Custom reason strings retain their wire fields in [customFields].
   final String? stopReason;
+
+  /// Failure details decoded for the `error` stop reason.
   final StateUpdateError? error;
 
   /// Extra wire fields for custom stop reasons.
@@ -162,6 +173,7 @@ class IdleStateUpdate extends StateUpdate {
 
 /// JSON-RPC error details for a child whose foreground work failed.
 class StateUpdateError {
+  /// The JSON-RPC error code. When decoding a child state, it must be a signed 32-bit integer.
   final int code;
   final String message;
   final Object? data;
@@ -197,7 +209,9 @@ class StateUpdateError {
   };
 }
 
-/// Creates or changes a child association in the enclosing parent session.
+/// Announces a child or patches its association in the immediate parent's session.
+///
+/// The enclosing notification names the parent and [sessionId] names the child. The first update announces ownership and precedes live traffic naming the child. Later patches leave ownership intact.
 class SubagentUpdate extends SessionUpdate {
   static const _patchFields = {
     'title',
@@ -209,18 +223,32 @@ class SubagentUpdate extends SessionUpdate {
     '_meta',
   };
 
+  /// Opaque identifier of the child, unique on the connection. It stays the same when the parent delegates more work to it.
   final SessionId sessionId;
+
+  /// Display title supplied by the parent. Titles can repeat. An unset title allows the client to choose a fallback.
   final String? title;
+
+  /// Display description of the child's role, separate from the instructions and messages sent to it.
   final String? description;
+
+  /// Replaces the child's whole capability set when supplied. An unset set permits no client-initiated changes. Capabilities replayed before a successful `session/load` reply are historical.
   final SubagentSessionCapabilities? capabilities;
+
+  /// Replaces the whole foreground-work snapshot when supplied. Clearing it leaves activity unconfirmed. State replayed before a successful `session/load` reply is historical.
   final StateUpdate? state;
+
+  /// Absolute working directory for the child and default for its terminals. When unset, it inherits the immediate parent's effective working directory.
   final String? cwd;
+
+  /// Complete list of additional absolute workspace roots. An empty list removes all additional roots. An unset value inherits the immediate parent's list independently of [cwd].
   final List<String>? additionalDirectories;
   final Map<String, dynamic>? meta;
 
-  /// Wire keys to clear explicitly. Omitted keys leave previous values intact.
+  /// Wire keys emitted as explicit `null`, such as `cwd` or `_meta`. A non-null field value takes precedence over its clear entry.
   final Set<String> clearedFields;
 
+  /// Creates a child announcement or patch. A `null` field is omitted unless its wire key is in [clearedFields]. Omitted fields keep their previous values.
   SubagentUpdate({
     required this.sessionId,
     this.title,
@@ -270,7 +298,9 @@ class SubagentUpdate extends SessionUpdate {
   };
 }
 
-/// Creates or changes an inter-session message in the enclosing transcript.
+/// Creates or patches an inter-session message in the enclosing transcript.
+///
+/// [messageId] identifies one transcript's view. Sender and recipient references can correlate it with a view of the same message in another transcript.
 class SessionMessage extends SessionUpdate {
   static const _patchFields = {
     'senderSessionId',
@@ -281,17 +311,29 @@ class SessionMessage extends SessionUpdate {
     '_meta',
   };
 
+  /// The message's ID within the enclosing transcript. Use it to associate upserts and [SessionMessageChunk] updates on that session.
   final String messageId;
+
+  /// Session that sent the message. An unset sender is unknown and can be supplied by a later patch.
   final SessionId? senderSessionId;
+
+  /// Session that received the message. An unset recipient is unknown and can be supplied by a later patch.
   final SessionId? recipientSessionId;
+
+  /// On an incoming view, the ID of the same message's outgoing view in the sender's transcript. It can arrive after content starts streaming.
   final String? senderMessageId;
+
+  /// On an outgoing view, the ID of the same message's incoming view in the recipient's transcript. It can arrive after content starts streaming.
   final String? recipientMessageId;
+
+  /// Replaces all content when supplied. An empty list clears the content. An omitted value leaves existing content intact.
   final List<ContentBlock>? content;
   final Map<String, dynamic>? meta;
 
-  /// Wire keys to clear explicitly. Omitted keys leave previous values intact.
+  /// Wire keys emitted as explicit `null`, such as `content` or `senderMessageId`. A non-null field value takes precedence over its clear entry.
   final Set<String> clearedFields;
 
+  /// Creates a message or patches an existing view. Omitted fields keep their previous values. Use [clearedFields] to remove a previously reported value.
   SessionMessage({
     required this.messageId,
     this.senderSessionId,
@@ -331,9 +373,10 @@ class SessionMessage extends SessionUpdate {
   };
 }
 
-/// Appends one content block to an inter-session message.
+/// Appends a content block to an inter-session message. Its [SessionMessage] upsert can arrive before, between, or after chunks.
 @JsonSerializable()
 class SessionMessageChunk extends SessionUpdate {
+  /// The message ID in this chunk's enclosing session. Match it to [SessionMessage.messageId] in the same transcript.
   final String messageId;
   @ContentBlockConverter()
   final ContentBlock content;

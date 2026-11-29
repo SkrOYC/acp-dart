@@ -7,6 +7,7 @@ const acpDefaultMaxMessageBytes = 32 * 1024 * 1024;
 
 /// A received ACP message exceeded the configured byte limit.
 class AcpMessageTooLargeException implements Exception {
+  /// The configured limit in bytes, which can be smaller than the actual message size.
   final int maxMessageBytes;
 
   const AcpMessageTooLargeException(this.maxMessageBytes);

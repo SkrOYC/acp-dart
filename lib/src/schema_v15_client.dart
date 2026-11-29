@@ -2,11 +2,11 @@ import 'dart:convert';
 
 import 'schema.dart';
 
-/// Response to an ACP `elicitation/create` request.
+/// The client's decision on a form or URL elicitation.
 ///
-/// Unknown action values and their fields are preserved for forward
-/// compatibility.
+/// [CreateElicitationResponse.accept] can carry form values or report consent to open a URL. Unknown actions and their fields are preserved.
 class CreateElicitationResponse {
+  /// The wire action `accept`, `decline`, `cancel`, or an extension action.
   final String action;
   final Map<String, dynamic> _wire;
 
@@ -16,26 +16,28 @@ class CreateElicitationResponse {
     if (action == 'accept') _validateAcceptedContent(_wire['content']);
   }
 
+  /// Records form submission or consent to open a URL.
+  ///
+  /// For a form, [content] maps property names to strings, booleans, finite numbers, or lists of strings. Values should conform to the requested schema. Unsupported values throw [FormatException]. For a URL, omit [content]. [CompleteElicitationNotification] reports completion separately.
   CreateElicitationResponse.accept({
     Map<String, Object?>? content,
     Map<String, dynamic>? meta,
   }) : action = 'accept',
-       _wire = {
-         'action': 'accept',
-         if (content != null) 'content': content,
-         if (meta != null) '_meta': meta,
-       } {
+       _wire = {'action': 'accept', 'content': ?content, '_meta': ?meta} {
     _validateAcceptedContent(_wire['content']);
   }
 
+  /// Records that the user explicitly rejected the elicitation.
   CreateElicitationResponse.decline({Map<String, dynamic>? meta})
     : action = 'decline',
-      _wire = {'action': 'decline', if (meta != null) '_meta': meta};
+      _wire = {'action': 'decline', '_meta': ?meta};
 
+  /// Records that the user dismissed the elicitation without choosing.
   CreateElicitationResponse.cancel({Map<String, dynamic>? meta})
     : action = 'cancel',
-      _wire = {'action': 'cancel', if (meta != null) '_meta': meta};
+      _wire = {'action': 'cancel', '_meta': ?meta};
 
+  /// Creates a response for an extension action. Throws [ArgumentError] if [action] is a standard action or [fields] contains an `action` key.
   CreateElicitationResponse.custom({
     required this.action,
     required Map<String, dynamic> fields,
@@ -49,14 +51,18 @@ class CreateElicitationResponse {
 
   Map<String, dynamic>? get meta => _optionalObject(_wire['_meta']);
 
+  /// Submitted values keyed by form property name. A `null` value means the response carries no content. Only an `accept` action makes this field meaningful.
   Map<String, dynamic>? get content => _optionalObject(_wire['content']);
 }
 
 /// Compatibility name for early v1.5 model users.
 typedef ElicitationResponseV15 = CreateElicitationResponse;
 
-/// Notification sent when a URL-based elicitation completes.
+/// Agent notification that a URL interaction has finished.
+///
+/// The agent sends it to the client that received the original `elicitation/create` request. The client ignores unknown or already completed IDs.
 class CompleteElicitationNotification {
+  /// Opaque ID from the original URL-mode elicitation request on this connection.
   final String elicitationId;
   final Map<String, dynamic>? meta;
 
@@ -77,15 +83,20 @@ class CompleteElicitationNotification {
 
 typedef CompleteElicitationNotificationV15 = CompleteElicitationNotification;
 
-/// Property schema supported by ACP elicitation forms.
+/// Restricted JSON Schema definition for one form field.
+///
+/// String fields can declare single-select choices with `enum` or `oneOf`. Multi-select fields use an array of selected string values.
 abstract class ElicitationPropertySchema {
   const ElicitationPropertySchema();
   Map<String, dynamic> toJson();
 }
 
+/// JSON Schema formats for string fields. [StringFormat.dateTime] serializes as `date-time`.
 enum StringFormat { email, uri, date, dateTime }
 
+/// Choice with a human-readable label and a stable value returned in the form response.
 class EnumOption {
+  /// Submitted string value for this choice. Serialized under the JSON Schema `const` key.
   final String constValue;
   final String title;
   final String? description;
@@ -106,15 +117,28 @@ class EnumOption {
   };
 }
 
+/// String input or single-selection field. [enumValues] supplies plain choices and [oneOf] supplies choices with display labels.
 class StringPropertySchema extends ElicitationPropertySchema {
   final String? title;
   final String? description;
+
+  /// Minimum accepted string length as an unsigned 32-bit integer. Omit for no minimum.
   final num? minLength;
+
+  /// Maximum accepted string length as an unsigned 32-bit integer. Omit for no maximum.
   final num? maxLength;
+
+  /// Regular expression the submitted string must match. Omit to leave the pattern unconstrained.
   final String? pattern;
+
+  /// Semantic format of the submitted string, such as a URI or date-time.
   final StringFormat? format;
   final String? defaultValue;
+
+  /// Allowed values for a single select without separate display labels. Serialized as `enum`.
   final List<String>? enumValues;
+
+  /// Single-select options with display labels. The response returns the selected [EnumOption.constValue].
   final List<EnumOption>? oneOf;
   final Map<String, dynamic>? meta;
 
@@ -148,10 +172,15 @@ class StringPropertySchema extends ElicitationPropertySchema {
   };
 }
 
+/// Numeric form field. Values can have a fractional part and must be finite.
 class NumberPropertySchema extends ElicitationPropertySchema {
   final String? title;
   final String? description;
+
+  /// Inclusive lower bound. Omit for no lower bound.
   final num? minimum;
+
+  /// Inclusive upper bound. Omit for no upper bound.
   final num? maximum;
   final num? defaultValue;
   final Map<String, dynamic>? meta;
@@ -177,11 +206,18 @@ class NumberPropertySchema extends ElicitationPropertySchema {
   };
 }
 
+/// Whole-number form field. Bounds and the default must be representable as signed 64-bit integers.
 class IntegerPropertySchema extends ElicitationPropertySchema {
   final String? title;
   final String? description;
+
+  /// Inclusive signed 64-bit lower bound. Omit for no lower bound.
   final num? minimum;
+
+  /// Inclusive signed 64-bit upper bound. Omit for no upper bound.
   final num? maximum;
+
+  /// Suggested initial value as a signed 64-bit integer. Omit to leave it unspecified.
   final num? defaultValue;
   final Map<String, dynamic>? meta;
 
@@ -206,6 +242,7 @@ class IntegerPropertySchema extends ElicitationPropertySchema {
   };
 }
 
+/// Form field with boolean responses. An omitted [defaultValue] leaves the initial value unspecified.
 class BooleanPropertySchema extends ElicitationPropertySchema {
   final String? title;
   final String? description;
@@ -229,11 +266,13 @@ class BooleanPropertySchema extends ElicitationPropertySchema {
   };
 }
 
+/// Allowed choices for a multi-select field. Plain and labelled choices both submit their string values.
 abstract class MultiSelectItems {
   const MultiSelectItems();
   Map<String, dynamic> toJson();
 }
 
+/// Plain string choices encoded as `items: {"type": "string", "enum": [...]}` in the containing property.
 class StringMultiSelectItems extends MultiSelectItems {
   final List<String> enumValues;
   final Map<String, dynamic>? meta;
@@ -248,6 +287,7 @@ class StringMultiSelectItems extends MultiSelectItems {
   };
 }
 
+/// Labelled choices encoded as `items: {"anyOf": [...]}` in the containing property.
 class TitledMultiSelectItems extends MultiSelectItems {
   final List<EnumOption> anyOf;
   final Map<String, dynamic>? meta;
@@ -261,10 +301,12 @@ class TitledMultiSelectItems extends MultiSelectItems {
   };
 }
 
+/// An extension item schema with its discriminator and additional wire fields.
 class CustomMultiSelectItems extends MultiSelectItems {
   final String type;
   final Map<String, dynamic> fields;
 
+  /// Creates an item schema of [type]. Throws [ArgumentError] if [fields] includes a `type` key.
   CustomMultiSelectItems({required this.type, this.fields = const {}}) {
     if (fields.containsKey('type')) {
       throw ArgumentError.value(fields, 'fields', 'Must not override type');
@@ -275,12 +317,21 @@ class CustomMultiSelectItems extends MultiSelectItems {
   Map<String, dynamic> toJson() => {'type': type, ...fields};
 }
 
+/// Selection field encoded as a JSON Schema array. A submitted value is a list of the selected strings.
 class MultiSelectPropertySchema extends ElicitationPropertySchema {
   final String? title;
   final String? description;
+
+  /// Minimum number of selections as an unsigned 64-bit integer. Omit for no minimum.
   final num? minItems;
+
+  /// Maximum number of selections as an unsigned 64-bit integer. Omit for no maximum.
   final num? maxItems;
+
+  /// The allowed values and their optional display labels. Use [StringMultiSelectItems] for plain values or [TitledMultiSelectItems] for labelled choices.
   final MultiSelectItems items;
+
+  /// Values selected initially, using the submitted strings from [items]. An empty list selects nothing.
   final List<String>? defaultValues;
   final Map<String, dynamic>? meta;
 
@@ -307,10 +358,12 @@ class MultiSelectPropertySchema extends ElicitationPropertySchema {
   };
 }
 
+/// Extension form field with a custom JSON Schema `type` and additional wire fields.
 class CustomElicitationPropertySchema extends ElicitationPropertySchema {
   final String type;
   final Map<String, dynamic> fields;
 
+  /// Creates an extension field of [type]. Throws [ArgumentError] if [fields] includes a `type` key.
   CustomElicitationPropertySchema({
     required this.type,
     this.fields = const {},
@@ -336,13 +389,19 @@ class SessionUpdateV15 {
   Map<String, dynamic> toJson() => _copyObject(_wire);
 }
 
-/// A v1.5 advisory notice session update.
+/// Live advisory for the user. An agent sends it only when the client advertises [ClientSessionCapabilities.notices]. Delivery and display are best effort, and the notice does not belong to session history.
 class NoticeSessionUpdateV15 extends SessionUpdate {
+  /// Presentation hint. Standard severities are `info`, `warning`, and `error`. Other strings can represent extension severities.
   final String severity;
+
+  /// Required nonempty plain-text message that stands alone without [description].
   final String title;
+
+  /// Optional plain-text detail or guidance. A `null` value omits it.
   final String? description;
   final Map<String, dynamic>? meta;
 
+  /// Creates a live notice. Supply a nonempty plain-text [title] even when [description] is provided.
   NoticeSessionUpdateV15({
     required this.severity,
     required this.title,

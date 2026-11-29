@@ -8,14 +8,22 @@ import 'stream_limits.dart';
 
 /// Options for [createWebSocketStream].
 class WebSocketStreamOptions {
+  /// Subprotocol names offered in the WebSocket handshake. With `null`, the handshake offers no subprotocol.
   final Iterable<String>? protocols;
+
+  /// Additional WebSocket handshake headers. In `include` mode, a manually supplied `Cookie` value takes precedence over stored cookies with matching names.
   final Map<String, dynamic>? headers;
+
+  /// Policy for sending managed affinity cookies. `include` adds stored cookies. `omit` leaves caller-supplied handshake headers in place.
   final String cookies;
+
+  /// Source of managed cookies for the handshake. This transport does not capture cookies from the upgrade response.
   final AcpCookieStore? cookieStore;
 
   /// Maximum size in bytes of a received WebSocket message after reassembly.
   final int maxMessageBytes;
 
+  /// Configures the WebSocket handshake and incoming message limit. [cookies] must be `include` or `omit`. [maxMessageBytes] must be positive when opening the stream.
   const WebSocketStreamOptions({
     this.protocols,
     this.headers,
@@ -25,9 +33,9 @@ class WebSocketStreamOptions {
   }) : assert(cookies == 'include' || cookies == 'omit');
 }
 
-/// Opens a WebSocket ACP stream using JSON text frames.
+/// Starts a WebSocket connection immediately. Outgoing ACP messages are JSON text frames, and incoming binary frames are ignored.
 ///
-/// The connection opens immediately. Messages use JSON text frames.
+/// The size limit applies to UTF-8 bytes after frame reassembly. Exceeding it reports [AcpMessageTooLargeException] on the readable stream and closes the socket.
 AcpStream createWebSocketStream(
   String serverUrl, {
   WebSocketStreamOptions options = const WebSocketStreamOptions(),

@@ -1,6 +1,6 @@
 name: acp_dart
 description: A Dart implementation of the Agent-Client Protocol (ACP) for building AI-powered applications.
-version: 0.6.0
+version: 0.6.1
 repository: https://github.com/SkrOYC/acp-dart
 
 environment:
@@ -15,5 +15,5 @@ dependencies:
 dev_dependencies:
   build_runner: ^2.8.0
   json_serializable: ^6.11.1
-  lints: ^6.0.0
+  lints: ^6.1.0
   test: ^1.25.6

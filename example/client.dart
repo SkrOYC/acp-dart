@@ -166,13 +166,16 @@ Future<void> main() async {
     'run',
     'example/agent.dart',
   ]);
-
-  // Create the client connection
-  final client = ExampleClient();
-  final stream = ndJsonStream(agentProcess.stdout, agentProcess.stdin);
-  final connection = ClientSideConnection((agent) => client, stream);
+  final agentErrorsDone = agentProcess.stderr
+      .listen(stderr.add)
+      .asFuture<void>();
 
   try {
+    // Create the client connection
+    final client = ExampleClient();
+    final stream = ndJsonStream(agentProcess.stdout, agentProcess.stdin);
+    final connection = ClientSideConnection((agent) => client, stream);
+
     // Initialize the connection
     final initResult = await connection.initialize(
       InitializeRequest(
@@ -205,9 +208,14 @@ Future<void> main() async {
 
     print('\n\n✅ Agent completed with stop reason: ${promptResult.stopReason}');
   } catch (error) {
-    stderr.writeln('[Client] Error: $error');
+    exitCode = 1;
+    final message = error is RequestError
+        ? '${error.code} ${error.message}'
+        : error.toString();
+    stderr.writeln('[Client] Error: $message');
   } finally {
     agentProcess.kill();
-    exit(0);
+    await agentProcess.exitCode;
+    await agentErrorsDone;
   }
 }

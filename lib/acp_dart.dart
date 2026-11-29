@@ -1,4 +1,8 @@
 /// Dart APIs for ACP v1 agents, clients, schemas, and transports.
+///
+/// [agent] and [client] register handlers on an app. [AgentSideConnection] and [ClientSideConnection] connect typed [Agent] and [Client] implementations. [Connection] exchanges raw JSON-RPC requests and notifications.
+///
+/// Supply an [AcpStream] from [ndJsonStream], [createHttpStream], or [createWebSocketStream]. Initialization exchanges the capabilities used to enable optional requests and updates.
 
 library;
 

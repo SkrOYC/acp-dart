@@ -11,6 +11,7 @@ import 'package:acp_dart/src/schema_v15_experimental.dart';
 import 'package:acp_dart/src/schema_v15_client.dart';
 import 'package:acp_dart/src/stream.dart';
 
+/// Requests that the agent end its authenticated state. The agent advertises support through `agentCapabilities.auth.logout`.
 class LogoutRequest {
   final Map<String, dynamic>? meta;
   const LogoutRequest({this.meta});
@@ -21,6 +22,7 @@ class LogoutRequest {
   Map<String, dynamic> toJson() => {if (meta != null) '_meta': meta};
 }
 
+/// Successful `logout` result. The response carries no required fields.
 class LogoutResponse {
   final Map<String, dynamic>? meta;
   const LogoutResponse({this.meta});
@@ -31,9 +33,15 @@ class LogoutResponse {
   Map<String, dynamic> toJson() => {if (meta != null) '_meta': meta};
 }
 
+/// JSON-RPC error object nested under the response's `error` member.
 class ErrorResponse {
+  /// Numeric JSON-RPC error code. Callers can use this value to distinguish standard errors from application-defined errors.
   final int code;
+
+  /// Human-readable error summary. The numeric [code] identifies the error category.
   final String message;
+
+  /// Optional JSON-compatible details whose structure depends on [code].
   final dynamic data;
 
   ErrorResponse({required this.code, required this.message, this.data});
@@ -51,9 +59,11 @@ class ErrorResponse {
   );
 }
 
-/// Type alias for request handler function
+/// Handles a JSON-RPC request with raw parameters, which can be `null` if omitted. Return a JSON-serializable result or throw [RequestError] to supply a protocol error.
 typedef RequestHandler =
     Future<dynamic> Function(String method, dynamic params);
+
+/// Handles an incoming method and its raw parameters with request-scoped cancellation state.
 typedef RequestContextHandler =
     Future<dynamic> Function(
       String method,
@@ -63,16 +73,23 @@ typedef RequestContextHandler =
 
 /// Cancellation state associated with one incoming JSON-RPC request.
 class RequestContext {
+  /// The incoming JSON-RPC ID used to match a request cancellation notification.
   final Object? requestId;
   final Completer<void> _cancelled = Completer<void>();
   Object? _reason;
 
   RequestContext({required this.requestId});
 
+  /// Whether this request has received cancellation or its connection has closed.
   bool get isCancelled => _cancelled.isCompleted;
+
+  /// Completes successfully on cancellation. [cancelReason] contains the reason after completion.
   Future<void> get cancelled => _cancelled.future;
+
+  /// The first cancellation reason, or `null` before cancellation.
   Object? get cancelReason => _reason;
 
+  /// Signals cancellation once. Without [reason], the context records a [RequestError] with code [RequestError.requestCancelledCode].
   void cancel([Object? reason]) {
     if (_cancelled.isCompleted) return;
     _reason = reason ?? RequestError.requestCancelled();
@@ -80,7 +97,7 @@ class RequestContext {
   }
 }
 
-/// Type alias for notification handler function
+/// Handles an incoming notification with raw parameters, which can be `null` if omitted. The peer receives no reply.
 typedef NotificationHandler =
     Future<void> Function(String method, dynamic params);
 
@@ -102,19 +119,29 @@ T _decodeTypedResponse<T>(
 
 /// Optional interface for participants that handle `$/cancel_request`.
 abstract class ProtocolCancellationHandler {
+  /// Handles request-scoped cancellation from the peer. The owning connection also signals any matching [RequestContext].
   Future<void> cancelRequest(CancelRequestNotification params);
 }
 
 /// Optional v1.5 agent request handlers.
 mixin AgentV15Handler on Agent {
+  /// Handles `session/list` using the paging and working-directory filters in [params]. The default implementation delegates to [Agent.unstableListSessions].
   Future<ListSessionsResponse>? listSessions(ListSessionsRequest params) =>
       unstableListSessions(params);
+
+  /// Handles `session/resume` without replaying the transcript. The default implementation delegates to [Agent.unstableResumeSession].
   Future<ResumeSessionResponse>? resumeSession(ResumeSessionRequest params) =>
       unstableResumeSession(params);
+
+  /// Handles permanent session deletion. Advertise `sessionCapabilities.delete` only when this handler is implemented.
   Future<DeleteSessionResponse>? deleteSession(DeleteSessionRequest params) =>
       null;
+
+  /// Handles closing a session on its active connection. Advertise `sessionCapabilities.close` only when this handler is implemented.
   Future<CloseSessionResponse>? closeSession(CloseSessionRequest params) =>
       null;
+
+  /// Handles `logout` after the agent advertises support. Returning `null` leaves the method unimplemented.
   Future<LogoutResponse>? logout(LogoutRequest params) => null;
   Future<V15ListProvidersResponse>? unstableListProviders(
     V15ListProvidersRequest params,
@@ -159,9 +186,12 @@ mixin AgentV15Handler on Agent {
 
 /// Optional v1.5 elicitation handlers for clients.
 mixin ClientV15Handler {
+  /// Prompts the user for input using an advertised elicitation mode. Returning `null` leaves the method unimplemented.
   Future<CreateElicitationResponse>? createElicitation(
     CreateElicitationRequest params,
   ) => null;
+
+  /// Receives the completion notification for a previously created out-of-band elicitation.
   Future<void> completeElicitation(
     CompleteElicitationNotification params,
   ) async {}
@@ -189,13 +219,21 @@ class _PendingResponse {
   _PendingResponse(this.resolve, this.reject);
 }
 
-/// Request error for ACP/JSON-RPC communication
+/// JSON-RPC failure returned by a peer or thrown by a local request handler.
 class RequestError implements Exception {
+  /// Protocol code `-32002` for a missing resource or a session that does not exist or is inactive on this connection.
   static const int resourceNotFoundCode = -32002;
+
+  /// Protocol code `-32800` for a cancelled request.
   static const int requestCancelledCode = -32800;
 
+  /// The numeric error code used for programmatic handling, including [resourceNotFoundCode] and [requestCancelledCode].
   final int code;
+
+  /// The error summary received from the peer or supplied by the local request handler.
   final String message;
+
+  /// Optional error payload. A missing session can include its `sessionId`, and missing files can include their `uri`.
   final dynamic data;
 
   RequestError(this.code, this.message, [this.data]);
@@ -251,7 +289,7 @@ class RequestError implements Exception {
     return RequestError(requestCancelledCode, 'Cancelled', data);
   }
 
-  /// Converts this error to a JSON-RPC Result type (error variant)
+  /// Creates a map containing the `error` member of a JSON-RPC response. The caller supplies the envelope and request ID.
   Map<String, dynamic> toResult() {
     return {'error': toErrorResponse().toJson()};
   }
@@ -277,6 +315,7 @@ class Connection {
   bool _isClosed = false;
   Object? _closeReason;
 
+  /// Starts receiving messages from the supplied stream. When [requestContextHandler] is provided, it handles all incoming requests in place of the raw request handler.
   Connection(
     this._requestHandler,
     this._notificationHandler,
@@ -292,10 +331,10 @@ class Connection {
   /// Whether this connection has stopped accepting messages.
   bool get isClosed => _isClosed;
 
-  /// The reason the connection closed, if it closed with an error.
+  /// The error used to reject pending calls, or `null` while the connection is open.
   Object? get closeReason => _closeReason;
 
-  /// Closes the connection and rejects every pending request.
+  /// Rejects pending requests, signals incoming request cancellation, and cancels the readable subscription. A transport may dispose its endpoints when the subscription closes.
   void close([Object? error]) {
     if (_isClosed) return;
     _isClosed = true;
@@ -315,15 +354,18 @@ class Connection {
     if (!_closedCompleter.isCompleted) _closedCompleter.complete();
   }
 
-  /// Sends a request and returns a future that completes with the response
+  /// Sends a request with an SDK-assigned ID. A `null` [params] value omits the `params` member.
+  ///
+  /// The future returns the raw result cast to `T`. A JSON-RPC error response fails it with [RequestError].
   Future<T> sendRequest<T>(String method, [dynamic params]) {
     return _sendRequest<T>(method, params);
   }
 
-  /// Sends a request and notifies the peer when [cancellation] completes.
-  /// Set [stopWaitingOnCancel] to complete the response future with a
-  /// cancellation error immediately and discard the peer's eventual response.
-  /// By default, the future waits for the peer to respond or close.
+  /// Sends a request that the caller can cancel.
+  ///
+  /// If [cancellation] succeeds while the request is pending, the connection sends `$/cancel_request`. A failed cancellation future closes the connection.
+  ///
+  /// By default, the response future waits for the peer's reply or for the connection to close. With [stopWaitingOnCancel] set, it fails locally with a [RequestError] carrying [RequestError.requestCancelledCode] and discards a later reply.
   Future<T> sendRequestWithCancellation<T>(
     String method, {
     required Future<void> cancellation,
@@ -359,7 +401,7 @@ class Connection {
       'jsonrpc': '2.0',
       'id': id,
       'method': method,
-      if (params != null) 'params': params,
+      'params': ?params,
     }).catchError((Object error) {
       final pending = _pendingResponses.remove(id);
       pending?.reject(error);
@@ -386,17 +428,17 @@ class Connection {
     return completer.future;
   }
 
-  /// Sends a notification (no response expected)
+  /// Sends a notification without an ID. A `null` [params] value omits the `params` member. The future follows [AcpStream.send] completion.
   Future<void> sendNotification(String method, [dynamic params]) {
     if (_isClosed) return Future<void>.error(_closeReason!);
     return _sendMessage({
       'jsonrpc': '2.0',
       'method': method,
-      if (params != null) 'params': params,
+      'params': ?params,
     });
   }
 
-  /// Sends the protocol-level cancellation notification `$/cancel_request`.
+  /// Sends `$/cancel_request` for the correlated JSON-RPC call. The returned future follows [AcpStream.send]. The original call completes separately.
   Future<void> sendCancelRequestNotification(
     CancelRequestNotification params,
   ) async {
@@ -406,9 +448,9 @@ class Connection {
     await sendNotification(protocolMethods['cancelRequest']!, params.toJson());
   }
 
-  /// Cancels a pending outbound request and notifies the peer.
+  /// Sends `$/cancel_request` even when [requestId] is no longer pending locally.
   ///
-  /// Returns `true` if the request ID was still pending locally.
+  /// Returns `true` if the request was still pending locally when called. A pending result still waits for the peer's reply or connection closure.
   Future<bool> cancelPendingRequest(
     RequestId requestId, {
     Map<String, dynamic>? meta,
@@ -1044,6 +1086,7 @@ class AgentSideConnection implements Client {
     );
   }
 
+  /// Asks the client to collect information or open an external flow. The mode must be supported by the capabilities the client advertised during initialization.
   Future<CreateElicitationResponse> createElicitation(
     CreateElicitationRequest params,
   ) async {
@@ -1054,6 +1097,7 @@ class AgentSideConnection implements Client {
     return _decodeTypedResponse(result, CreateElicitationResponse.fromJson);
   }
 
+  /// Notifies the client that the external flow for the given elicitation ID has finished.
   Future<void> completeElicitation(CompleteElicitationNotification params) =>
       _connection.sendNotification('elicitation/complete', params.toJson());
 
@@ -1190,7 +1234,7 @@ class AgentSideConnection implements Client {
     return _connection.sendCancelRequestNotification(params);
   }
 
-  /// Cancels a pending outbound request and sends `$/cancel_request`.
+  /// Sends `$/cancel_request` and reports whether the call was pending locally. The original future waits for the peer's reply or connection closure.
   Future<bool> cancelPendingRequest(
     RequestId requestId, {
     Map<String, dynamic>? meta,
@@ -1431,6 +1475,7 @@ class ClientSideConnection implements Agent {
     );
   }
 
+  /// Requests one page of sessions. The agent must advertise `sessionCapabilities.list`, and a response cursor can be passed to the next call.
   Future<ListSessionsResponse> listSessions(ListSessionsRequest params) =>
       unstableListSessions(params);
 
@@ -1457,9 +1502,11 @@ class ClientSideConnection implements Agent {
     );
   }
 
+  /// Resumes a stored session without requesting a history replay. The agent must advertise `sessionCapabilities.resume`.
   Future<ResumeSessionResponse> resumeSession(ResumeSessionRequest params) =>
       unstableResumeSession(params);
 
+  /// Requests permanent deletion of the session. An agent response with [RequestError.resourceNotFoundCode] is treated as an empty successful result.
   Future<DeleteSessionResponse> deleteSession(
     DeleteSessionRequest params,
   ) async => _decodeTypedResponse(
@@ -1467,6 +1514,7 @@ class ClientSideConnection implements Agent {
     DeleteSessionResponse.fromJson,
   );
 
+  /// Stops active work and releases the connection's resources for the session. An agent response with [RequestError.resourceNotFoundCode] is treated as an empty successful result.
   Future<CloseSessionResponse> closeSession(CloseSessionRequest params) async =>
       _decodeTypedResponse(
         await _endSession('session/close', params.toJson()),
@@ -1485,6 +1533,7 @@ class ClientSideConnection implements Agent {
     }
   }
 
+  /// Requests logout when the agent advertises `agentCapabilities.auth.logout`. The returned future completes on the agent's reply.
   Future<LogoutResponse> logout(LogoutRequest params) async =>
       _decodeTypedResponse(
         await _connection.sendRequest('logout', params.toJson()),
@@ -1651,7 +1700,7 @@ class ClientSideConnection implements Agent {
     return _connection.sendCancelRequestNotification(params);
   }
 
-  /// Cancels a pending outbound request and sends `$/cancel_request`.
+  /// Sends `$/cancel_request` and reports whether the call was pending locally. The original future waits for the peer's reply or connection closure.
   Future<bool> cancelPendingRequest(
     RequestId requestId, {
     Map<String, dynamic>? meta,
@@ -1792,6 +1841,7 @@ abstract class Agent {
 
 /// Interface for objects that can be asynchronously disposed.
 abstract class AsyncDisposable {
+  /// Releases owned resources. The future completes after asynchronous cleanup.
   Future<void> dispose();
 }
 

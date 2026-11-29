@@ -16,13 +16,19 @@ const _maxErrorBodyBytes = 8 * 1024;
 
 /// Configuration for [createHttpStream].
 class HttpStreamOptions {
+  /// Headers sent with HTTP requests. The transport supplies `Acp-Connection-Id` and `Acp-Session-Id` from its own routing state.
   final Map<String, String> headers;
+
+  /// Affinity cookie policy. `include` stores response cookies and adds them to requests. `omit` disables storage and merging but leaves a manually supplied `Cookie` header in place.
   final String cookies;
+
+  /// Store for affinity cookies across requests. A shared store survives stream closure. With `null`, the stream owns a fresh in-memory store.
   final AcpCookieStore? cookieStore;
 
   /// Maximum size in bytes of an initialize response or SSE event payload.
   final int maxMessageBytes;
 
+  /// Configures a Streamable HTTP endpoint. The only [cookies] values are `include` and `omit`. [maxMessageBytes] must be positive when opening the stream.
   const HttpStreamOptions({
     this.headers = const {},
     this.cookies = 'include',
@@ -32,6 +38,10 @@ class HttpStreamOptions {
 }
 
 /// Opens a Streamable HTTP ACP connection with POST and SSE streams.
+///
+/// The first outgoing message must be an `initialize` request with an ID. A successful reply must include an `Acp-Connection-Id` header. The transport opens a connection event stream and uses session event streams for session-scoped traffic.
+///
+/// Cancelling the readable subscription or closing the writable sink disposes the connection. Disposal attempts an HTTP `DELETE` when the server has assigned a connection ID.
 AcpStream createHttpStream(
   String serverUrl, {
   HttpStreamOptions options = const HttpStreamOptions(),
