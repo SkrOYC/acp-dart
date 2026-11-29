@@ -18,7 +18,7 @@ class ToolCallContentConverter
       case 'session':
         return SessionToolCallContent.fromJson(json);
       default:
-        throw Exception('Unknown ToolCallContent type: $type');
+        throw FormatException('Unknown ToolCallContent type: $type');
     }
   }
 

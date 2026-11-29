@@ -46,6 +46,71 @@ void main() {
     expect(ClientCapabilities.fromJson({'subagents': false}).subagents, isNull);
   });
 
+  test('initialization advertises notices under session capabilities', () {
+    final request = InitializeRequest.fromJson({
+      'protocolVersion': 1,
+      'clientCapabilities': {
+        'session': {'notices': <String, dynamic>{}},
+      },
+    });
+    expect(
+      request.clientCapabilities?.session?.notices,
+      isA<NoticeCapabilities>(),
+    );
+    expect(_wire(request.toJson())['clientCapabilities'], {
+      'fs': {'readTextFile': false, 'writeTextFile': false},
+      'terminal': false,
+      'session': {'notices': <String, dynamic>{}},
+      'auth': {'terminal': false},
+    });
+
+    final legacyWire = ClientCapabilities.fromJson({'notices': {}});
+    expect(legacyWire.session, isNull);
+    expect(legacyWire.toJson(), isNot(contains('notices')));
+    for (final value in [null, true, 'bad', []]) {
+      final capabilities = ClientSessionCapabilities.fromJson({
+        'notices': value,
+      });
+      expect(capabilities.notices, isNull);
+    }
+
+    const marker = {'extension': 42, '_meta': 'opaque marker value'};
+    final extended = ClientSessionCapabilities.fromJson({'notices': marker});
+    expect(_wire(extended.toJson())['notices'], marker);
+  });
+
+  test(
+    'the deprecated notice constructor argument writes the nested marker',
+    () {
+      final legacy = NoticeCapabilities(meta: {'source': 'legacy'});
+      final nested = NoticeCapabilities(meta: {'source': 'nested'});
+      final fromLegacy = ClientCapabilities(
+        session: ClientSessionCapabilities(
+          compaction: CompactionCapabilities(),
+        ),
+        // ignore: deprecated_member_use_from_same_package
+        notices: legacy,
+      );
+      expect(fromLegacy.session?.notices, same(legacy));
+      expect(_wire(fromLegacy.toJson())['session'], {
+        'compaction': <String, dynamic>{},
+        'notices': {
+          '_meta': {'source': 'legacy'},
+        },
+      });
+      expect(fromLegacy.toJson(), isNot(contains('notices')));
+
+      final fromBoth = ClientCapabilities(
+        session: ClientSessionCapabilities(notices: nested),
+        // ignore: deprecated_member_use_from_same_package
+        notices: legacy,
+      );
+      expect(fromBoth.session?.notices, same(nested));
+      // ignore: deprecated_member_use_from_same_package
+      expect(fromBoth.notices, same(nested));
+    },
+  );
+
   const systemPromptWire = {
     'mode': 'future-mode',
     'content': [
@@ -242,6 +307,59 @@ void main() {
     expect(lenient.content?.single, isA<TextContentBlock>());
   });
 
+  test(
+    'inter-session message content normalizes optional fields before filtering',
+    () {
+      final notification = SessionNotification.fromJson({
+        'sessionId': 'parent',
+        'update': {
+          'sessionUpdate': 'session_message',
+          'messageId': 'message',
+          'content': [
+            {'type': 'text', 'text': false},
+            {'type': 'future', 'text': 'unknown'},
+            {
+              'type': 'text',
+              'text': 'visible',
+              'annotations': {
+                'audience': ['user', 'robot', 2],
+                'lastModified': false,
+                'priority': 'bad',
+                '_meta': 'bad',
+              },
+              '_meta': [],
+            },
+            {'type': 'text', 'text': 'also visible', 'annotations': 'bad'},
+            {
+              'type': 'resource',
+              'resource': {
+                'text': false,
+                'blob': 'aGVsbG8=',
+                'uri': 'file:///workspace/hello',
+                'mimeType': false,
+                '_meta': 5,
+              },
+            },
+          ],
+        },
+      });
+      final blocks = (notification.update as SessionMessage).content!;
+      expect(blocks, hasLength(3));
+      final text = blocks[0] as TextContentBlock;
+      expect(text.text, 'visible');
+      expect(text.meta, isNull);
+      expect(text.annotations?.audience, [Role.user]);
+      expect(text.annotations?.lastModified, isNull);
+      expect(text.annotations?.priority, isNull);
+      expect(text.annotations?.meta, isNull);
+      expect((blocks[1] as TextContentBlock).annotations, isNull);
+      final resource = (blocks[2] as ResourceContentBlock).resource;
+      expect(resource, isA<BlobResourceContents>());
+      expect((resource as BlobResourceContents).mimeType, isNull);
+      expect(resource.meta, isNull);
+    },
+  );
+
   test('tool-call content carries a typed session reference', () {
     final content = {
       'type': 'session',
@@ -264,6 +382,100 @@ void main() {
     expect((notification.toJson()['update'] as Map)['content'], [content]);
   });
 
+  test('tool calls and updates keep valid known content in mixed lists', () {
+    final payload = {
+      'toolCallId': 'tool',
+      'title': 'Report progress',
+      'kind': 'unknown',
+      'status': 1,
+      '_meta': true,
+      'content': [
+        false,
+        {'type': 'unknown'},
+        {'type': 'session', 'sessionId': 'child', '_meta': 'bad'},
+        {'type': 'terminal', 'terminalId': 4},
+        {
+          'type': 'content',
+          'content': {'type': 'text', 'text': 'Retained', 'annotations': false},
+          '_meta': [],
+        },
+        {
+          'type': 'diff',
+          'path': '/workspace/file',
+          'newText': 'new',
+          'oldText': 5,
+        },
+      ],
+      'locations': [
+        {'path': false},
+        {'path': '/workspace/file', 'line': -1, '_meta': true},
+      ],
+    };
+    final call = ToolCall.fromJson(payload);
+    final update = ToolCallUpdate.fromJson(payload);
+    final notificationCall =
+        SessionNotification.fromJson({
+              'sessionId': 'parent',
+              'update': {'sessionUpdate': 'tool_call', ...payload},
+            }).update
+            as ToolCallSessionUpdate;
+    final notificationUpdate =
+        SessionNotification.fromJson({
+              'sessionId': 'parent',
+              'update': {'sessionUpdate': 'tool_call_update', ...payload},
+            }).update
+            as ToolCallUpdateSessionUpdate;
+
+    for (final content in [
+      call.content,
+      update.content,
+      notificationCall.content,
+      notificationUpdate.content,
+    ]) {
+      expect(content, hasLength(3));
+      final reference = content![0] as SessionToolCallContent;
+      expect(reference.toJson(), {'type': 'session', 'sessionId': 'child'});
+      final result = content[1] as ContentToolCallContent;
+      expect(result.meta, isNull);
+      expect((result.content as TextContentBlock).text, 'Retained');
+      expect((content[2] as DiffToolCallContent).oldText, isNull);
+    }
+    expect(call.kind, isNull);
+    expect(update.status, isNull);
+    expect(notificationCall.meta, isNull);
+    expect(notificationUpdate.locations?.single.path, '/workspace/file');
+    expect(notificationUpdate.locations?.single.line, isNull);
+    expect(notificationUpdate.locations?.single.meta, isNull);
+  });
+
+  test('tool creation and patches use separate list defaults', () {
+    const payload = {'toolCallId': 'tool', 'title': 'Report progress'};
+    final missing = ToolCall.fromJson(payload);
+    expect(missing.content, isNull);
+    expect(missing.toJson(), isNot(contains('content')));
+    expect(ToolCallUpdate.fromJson(payload).content, isNull);
+
+    for (final malformed in [null, 'bad', {}]) {
+      final json = {...payload, 'content': malformed, 'locations': malformed};
+      expect(ToolCall.fromJson(json).content, isEmpty);
+      expect(ToolCall.fromJson(json).locations, isEmpty);
+      expect(ToolCallUpdate.fromJson(json).content, isNull);
+      expect(ToolCallUpdate.fromJson(json).locations, isNull);
+    }
+    expect(
+      ToolCallUpdate.fromJson({...payload, 'content': []}).content,
+      isEmpty,
+    );
+    expect(
+      () => ToolCall.fromJson({'toolCallId': 'tool'}),
+      throwsA(isA<TypeError>()),
+    );
+    expect(
+      () => ToolCallUpdate.fromJson({'title': 'Report'}),
+      throwsA(isA<TypeError>()),
+    );
+  });
+
   test('Markdown plan updates carry the stable optional path', () {
     final json = {
       'sessionId': 'parent',
@@ -282,6 +494,144 @@ void main() {
     final plan = update.update.plan as V15PlanMarkdown;
     expect(plan.path, '/workspace/plan.md');
     expect(notification.toJson(), json);
+  });
+
+  test(
+    'plan updates retain valid entries and default malformed optional fields',
+    () {
+      const valid = {
+        'content': 'Keep this',
+        'priority': 'high',
+        'status': 'pending',
+      };
+      const entries = [
+        null,
+        {'content': 'Unknown status', 'priority': 'high', 'status': 'future'},
+        {...valid, '_meta': false},
+        {'priority': 'low', 'status': 'completed'},
+      ];
+      final notification = SessionNotification.fromJson({
+        'sessionId': 'parent',
+        'update': {
+          'sessionUpdate': 'plan_update',
+          '_meta': 'bad',
+          'plan': {
+            'type': 'items',
+            'planId': 'plan',
+            'entries': entries,
+            '_meta': 1,
+          },
+        },
+        '_meta': false,
+      });
+      final update = notification.update as PlanUpdateSessionUpdateV15;
+      final items = update.update.plan as V15PlanItems;
+      expect(items.entries.single.toJson(), valid);
+      expect(items.meta, isNull);
+      expect(update.update.meta, isNull);
+      expect(notification.meta, isNull);
+      expect(notification.toJson(), {
+        'sessionId': 'parent',
+        'update': {
+          'sessionUpdate': 'plan_update',
+          'plan': {
+            'type': 'items',
+            'planId': 'plan',
+            'entries': [valid],
+          },
+        },
+      });
+
+      final checklist = PlanSessionUpdate.fromJson({
+        'entries': entries,
+        '_meta': 1,
+      });
+      expect(checklist.meta, isNull);
+      expect(checklist.entries.single.toJson(), valid);
+      for (final malformed in [null, 'bad', {}]) {
+        expect(Plan.fromJson({'entries': malformed}).entries, isEmpty);
+        expect(
+          V15PlanItems.fromJson({
+            'planId': 'plan',
+            'entries': malformed,
+          }).entries,
+          isEmpty,
+        );
+      }
+      expect(() => Plan.fromJson({}), throwsFormatException);
+      expect(
+        () => V15PlanItems.fromJson({'planId': 'plan'}),
+        throwsFormatException,
+      );
+
+      final malformedMarkdown = V15PlanMarkdown.fromJson({
+        'type': 'markdown',
+        'planId': 'plan',
+        'content': '# Plan',
+        'path': false,
+        '_meta': [],
+      });
+      expect(malformedMarkdown.toJson(), {
+        'type': 'markdown',
+        'planId': 'plan',
+        'content': '# Plan',
+      });
+      expect(V15PlanRemoved.fromJson({'planId': 'plan', '_meta': 2}).toJson(), {
+        'planId': 'plan',
+      });
+      expect(
+        () => V15PlanMarkdown.fromJson({'planId': 'plan'}),
+        throwsA(isA<TypeError>()),
+      );
+    },
+  );
+
+  test('requests ignore malformed metadata and enforce required fields', () {
+    final prompt = PromptRequest.fromJson({
+      'sessionId': 'session',
+      'prompt': [
+        {'type': 'text', 'text': 'Hello'},
+      ],
+      '_meta': [],
+    });
+    expect(prompt.meta, isNull);
+    expect(prompt.toJson(), isNot(contains('_meta')));
+    expect(
+      () => PromptRequest.fromJson({'prompt': [], '_meta': false}),
+      throwsA(isA<TypeError>()),
+    );
+    final request = ResumeSessionRequest.fromJson({
+      'sessionId': 'session',
+      'cwd': '/workspace',
+      '_meta': false,
+      'systemPrompt': {'mode': 'append', 'content': [], '_meta': 1},
+    });
+    expect(request.meta, isNull);
+    expect(request.systemPrompt?.meta, isNull);
+    expect(
+      WriteTextFileRequest.fromJson({
+        'sessionId': 'session',
+        'path': '/workspace/file',
+        'content': 'Hello',
+        '_meta': {'traceId': 1},
+      }).meta,
+      {'traceId': 1},
+    );
+  });
+
+  test('costs preserve valid extension metadata', () {
+    const json = {
+      'amount': 1.25,
+      'currency': 'USD',
+      '_meta': {'estimate': true},
+    };
+    final cost = Cost.fromJson(json);
+    expect(cost.meta, {'estimate': true});
+    expect(cost.toJson(), json);
+    expect(Cost.fromJson({...json, '_meta': 'bad'}).toJson(), {
+      'amount': 1.25,
+      'currency': 'USD',
+    });
   });
 
   test(

@@ -7,6 +7,14 @@ import 'package:acp_dart/src/stream.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('logout response preserves valid metadata and ignores other values', () {
+    final metadata = {'traceId': 'example'};
+    expect(LogoutResponse.fromJson({'_meta': metadata}).meta, metadata);
+    for (final invalid in [[], 'invalid', 1, null]) {
+      expect(LogoutResponse.fromJson({'_meta': invalid}).meta, isNull);
+    }
+  });
+
   group('RequestError', () {
     test('parseError creates correct error', () {
       final error = RequestError.parseError({'some': 'data'});

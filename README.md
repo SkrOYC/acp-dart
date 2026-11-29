@@ -49,6 +49,7 @@ Use the negotiated capabilities before sending capability-gated payloads.
 - Check the agent's `sessionCapabilities.systemPrompt` before sending a `SystemPrompt` with text content in `session/new`, `session/load`, or `session/resume`. This capability enables `append`. Check `sessionCapabilities.systemPrompt.mode.override` before requesting `override`. For an app client, use `SessionBuilder.withSystemPrompt` when creating a session.
 - Advertise `ClientCapabilities.subagents` to receive typed subagent state and session messages, plus tool-call content that references another session.
 - Advertise `ClientCapabilities.plan` to receive `plan_update` and `plan_removed`. Use `V15PlanMarkdown.path` to attach an absolute file path to a Markdown plan.
+- Advertise `ClientSessionCapabilities.notices` through `ClientCapabilities.session` to receive `notice` updates. Check that the client advertised this capability before sending a notice.
 
 Unknown session-update variants retain their raw JSON. Dart also retains `session/set_model`, the `unstableListSessions` and `unstableResumeSession` aliases, and earlier experimental v1 bindings for compatibility. Use `listSessions` and `resumeSession` for stable session operations. [0.5.0 compatibility API](https://github.com/SkrOYC/acp-dart/tree/v0.5.0#protocol-coverage)
 
@@ -57,6 +58,8 @@ Unknown session-update variants retain their raw JSON. Dart also retains `sessio
 `ndJsonStream` connects byte streams, including process stdin and stdout. It accepts a final line without a newline and sends JSON-RPC parse errors for malformed nonempty lines. ACP v1 exchanges individual JSON-RPC messages. The NDJSON and WebSocket adapters answer an incoming batch with one `-32600` error, then continue processing messages.
 
 `createHttpStream` opens a Streamable HTTP client with connection and session SSE streams. `createWebSocketStream` opens a WebSocket client. `AcpHttpServer.bind` hosts both transports on the Dart VM. Pass an `AgentApp` as `agent`, a per-connection app factory as `createAgent`, or an `AcpAgentFactory` as `agentFactory`.
+
+The HTTP client skips JSON-RPC batch events in SSE streams. It manages `Acp-Connection-Id` and `Acp-Session-Id` as it opens the connection and routes session messages.
 
 On the server, `onConnect` handlers start after the initialize reply. If your `AgentApp.connect` override wraps the stream, pass `send: stream.send` to the wrapper to preserve awaited writes and the server startup gate.
 
@@ -76,7 +79,7 @@ Failed JSON-RPC requests complete with `RequestError`, which exposes the protoco
 
 ## Verify the package
 
-Run analysis and the Dart test suite from the repository root.
+Run analysis and the Dart test suite from the repository root. If you use Nix, load the repository's Dart and Bun toolchain with `devenv shell`. The environment requires devenv 2.4.0 or later.
 
 ```sh
 dart analyze

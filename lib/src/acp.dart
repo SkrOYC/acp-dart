@@ -14,16 +14,20 @@ import 'package:acp_dart/src/stream.dart';
 class LogoutRequest {
   final Map<String, dynamic>? meta;
   const LogoutRequest({this.meta});
-  factory LogoutRequest.fromJson(Map<String, dynamic> json) =>
-      LogoutRequest(meta: json['_meta'] as Map<String, dynamic>?);
+  factory LogoutRequest.fromJson(Map<String, dynamic> json) {
+    final meta = json['_meta'];
+    return LogoutRequest(meta: meta is Map<String, dynamic> ? meta : null);
+  }
   Map<String, dynamic> toJson() => {if (meta != null) '_meta': meta};
 }
 
 class LogoutResponse {
   final Map<String, dynamic>? meta;
   const LogoutResponse({this.meta});
-  factory LogoutResponse.fromJson(Map<String, dynamic> json) =>
-      LogoutResponse(meta: json['_meta'] as Map<String, dynamic>?);
+  factory LogoutResponse.fromJson(Map<String, dynamic> json) {
+    final meta = json['_meta'];
+    return LogoutResponse(meta: meta is Map<String, dynamic> ? meta : null);
+  }
   Map<String, dynamic> toJson() => {if (meta != null) '_meta': meta};
 }
 
@@ -570,8 +574,15 @@ class Connection {
 
     try {
       await _notificationHandler(method, params);
-    } catch (_) {
-      developer.log('ACP notification handler failed', name: 'acp_dart');
+    } catch (error) {
+      final errorKind = error is RequestError
+          ? 'RPC code ${error.code}'
+          : error.runtimeType.toString();
+      developer.log(
+        'ACP notification handler failed for ${jsonEncode(method)} ($errorKind)',
+        name: 'acp_dart',
+        level: 900,
+      );
     }
   }
 
@@ -594,9 +605,11 @@ class Connection {
         );
       }
     } else {
+      final requestId = id is int ? ' $id' : ' (non-integer ID)';
       developer.log(
-        'ACP received a response for an unknown request',
+        'ACP received a response for an unknown request$requestId',
         name: 'acp_dart',
+        level: 900,
       );
     }
   }

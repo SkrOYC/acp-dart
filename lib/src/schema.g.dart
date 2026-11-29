@@ -64,11 +64,6 @@ ClientCapabilities _$ClientCapabilitiesFromJson(Map<String, dynamic> json) =>
       plan: json['plan'] == null
           ? null
           : PlanCapabilities.fromJson(json['plan'] as Map<String, dynamic>),
-      notices: json['notices'] == null
-          ? null
-          : NoticeCapabilities.fromJson(
-              json['notices'] as Map<String, dynamic>,
-            ),
       auth: json['auth'] == null
           ? null
           : AuthCapabilities.fromJson(json['auth'] as Map<String, dynamic>),
@@ -93,7 +88,6 @@ Map<String, dynamic> _$ClientCapabilitiesToJson(ClientCapabilities instance) =>
       'session': ?instance.session,
       'subagents': ?instance.subagents,
       'plan': ?instance.plan,
-      'notices': ?instance.notices,
       'auth': ?instance.auth,
       'elicitation': ?instance.elicitation,
       'nes': ?instance.nes,
@@ -138,6 +132,11 @@ ClientSessionCapabilities _$ClientSessionCapabilitiesFromJson(
       : SessionConfigOptionsCapabilities.fromJson(
           json['configOptions'] as Map<String, dynamic>,
         ),
+  notices: _readObject(json, 'notices') == null
+      ? null
+      : NoticeCapabilities.fromJson(
+          _readObject(json, 'notices') as Map<String, dynamic>,
+        ),
 );
 
 Map<String, dynamic> _$ClientSessionCapabilitiesToJson(
@@ -146,6 +145,7 @@ Map<String, dynamic> _$ClientSessionCapabilitiesToJson(
   '_meta': ?instance.meta,
   'compaction': ?instance.compaction,
   'configOptions': ?instance.configOptions,
+  'notices': ?instance.notices,
 };
 
 CompactionCapabilities _$CompactionCapabilitiesFromJson(
@@ -185,12 +185,6 @@ PlanCapabilities _$PlanCapabilitiesFromJson(Map<String, dynamic> json) =>
     PlanCapabilities(meta: json['_meta'] as Map<String, dynamic>?);
 
 Map<String, dynamic> _$PlanCapabilitiesToJson(PlanCapabilities instance) =>
-    <String, dynamic>{'_meta': ?instance.meta};
-
-NoticeCapabilities _$NoticeCapabilitiesFromJson(Map<String, dynamic> json) =>
-    NoticeCapabilities(meta: json['_meta'] as Map<String, dynamic>?);
-
-Map<String, dynamic> _$NoticeCapabilitiesToJson(NoticeCapabilities instance) =>
     <String, dynamic>{'_meta': ?instance.meta};
 
 AuthCapabilities _$AuthCapabilitiesFromJson(Map<String, dynamic> json) =>
@@ -295,7 +289,7 @@ Map<String, dynamic> _$NesSearchAndReplaceCapabilitiesToJson(
 
 AuthenticateRequest _$AuthenticateRequestFromJson(Map<String, dynamic> json) =>
     AuthenticateRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       methodId: json['methodId'] as String,
     );
 
@@ -306,7 +300,7 @@ Map<String, dynamic> _$AuthenticateRequestToJson(
 NewSessionRequest _$NewSessionRequestFromJson(
   Map<String, dynamic> json,
 ) => NewSessionRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   cwd: json['cwd'] as String,
   additionalDirectories:
       (_defaultNullList(json, 'additionalDirectories') as List<dynamic>?)
@@ -334,7 +328,7 @@ Map<String, dynamic> _$NewSessionRequestToJson(NewSessionRequest instance) =>
     };
 
 SystemPrompt _$SystemPromptFromJson(Map<String, dynamic> json) => SystemPrompt(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   mode: json['mode'] as String,
   content: (json['content'] as List<dynamic>)
       .map(
@@ -443,7 +437,7 @@ Map<String, dynamic> _$EnvVariableToJson(EnvVariable instance) =>
 LoadSessionRequest _$LoadSessionRequestFromJson(
   Map<String, dynamic> json,
 ) => LoadSessionRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   cwd: json['cwd'] as String,
   additionalDirectories:
       (_defaultNullList(json, 'additionalDirectories') as List<dynamic>?)
@@ -474,7 +468,7 @@ Map<String, dynamic> _$LoadSessionRequestToJson(LoadSessionRequest instance) =>
 
 ForkSessionRequest _$ForkSessionRequestFromJson(Map<String, dynamic> json) =>
     ForkSessionRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       cwd: json['cwd'] as String,
       additionalDirectories: (json['additionalDirectories'] as List<dynamic>?)
           ?.map((e) => e as String)
@@ -501,7 +495,7 @@ Map<String, dynamic> _$ForkSessionRequestToJson(ForkSessionRequest instance) =>
 
 ListSessionsRequest _$ListSessionsRequestFromJson(Map<String, dynamic> json) =>
     ListSessionsRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       cursor: json['cursor'] as String?,
       cwd: json['cwd'] as String?,
     );
@@ -517,7 +511,7 @@ Map<String, dynamic> _$ListSessionsRequestToJson(
 DeleteSessionRequest _$DeleteSessionRequestFromJson(
   Map<String, dynamic> json,
 ) => DeleteSessionRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
 );
 
@@ -538,7 +532,7 @@ Map<String, dynamic> _$DeleteSessionResponseToJson(
 
 CloseSessionRequest _$CloseSessionRequestFromJson(Map<String, dynamic> json) =>
     CloseSessionRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       sessionId: json['sessionId'] as String,
     );
 
@@ -582,7 +576,7 @@ Map<String, dynamic> _$ElicitationSchemaToJson(ElicitationSchema instance) =>
 ResumeSessionRequest _$ResumeSessionRequestFromJson(
   Map<String, dynamic> json,
 ) => ResumeSessionRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   cwd: json['cwd'] as String,
   additionalDirectories: (json['additionalDirectories'] as List<dynamic>?)
       ?.map((e) => e as String)
@@ -614,7 +608,7 @@ Map<String, dynamic> _$ResumeSessionRequestToJson(
 SetSessionModeRequest _$SetSessionModeRequestFromJson(
   Map<String, dynamic> json,
 ) => SetSessionModeRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   modeId: json['modeId'] as String,
 );
@@ -630,7 +624,7 @@ Map<String, dynamic> _$SetSessionModeRequestToJson(
 SetSessionConfigOptionRequest _$SetSessionConfigOptionRequestFromJson(
   Map<String, dynamic> json,
 ) => SetSessionConfigOptionRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   configId: json['configId'] as String,
   value: json['value'] as Object,
@@ -649,7 +643,7 @@ Map<String, dynamic> _$SetSessionConfigOptionRequestToJson(
 
 PromptRequest _$PromptRequestFromJson(Map<String, dynamic> json) =>
     PromptRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       sessionId: json['sessionId'] as String,
       prompt: (json['prompt'] as List<dynamic>)
           .map(
@@ -670,10 +664,12 @@ Map<String, dynamic> _$PromptRequestToJson(
 
 TextContentBlock _$TextContentBlockFromJson(Map<String, dynamic> json) =>
     TextContentBlock(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      annotations: json['annotations'] == null
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+      annotations: _readObject(json, 'annotations') == null
           ? null
-          : Annotations.fromJson(json['annotations'] as Map<String, dynamic>),
+          : Annotations.fromJson(
+              _readObject(json, 'annotations') as Map<String, dynamic>,
+            ),
       text: json['text'] as String,
       type: json['type'] as String? ?? 'text',
     );
@@ -688,13 +684,15 @@ Map<String, dynamic> _$TextContentBlockToJson(TextContentBlock instance) =>
 
 ImageContentBlock _$ImageContentBlockFromJson(Map<String, dynamic> json) =>
     ImageContentBlock(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      annotations: json['annotations'] == null
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+      annotations: _readObject(json, 'annotations') == null
           ? null
-          : Annotations.fromJson(json['annotations'] as Map<String, dynamic>),
+          : Annotations.fromJson(
+              _readObject(json, 'annotations') as Map<String, dynamic>,
+            ),
       data: json['data'] as String,
       mimeType: json['mimeType'] as String,
-      uri: json['uri'] as String?,
+      uri: _optionalString(json['uri']),
       type: json['type'] as String? ?? 'image',
     );
 
@@ -710,10 +708,12 @@ Map<String, dynamic> _$ImageContentBlockToJson(ImageContentBlock instance) =>
 
 AudioContentBlock _$AudioContentBlockFromJson(Map<String, dynamic> json) =>
     AudioContentBlock(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      annotations: json['annotations'] == null
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+      annotations: _readObject(json, 'annotations') == null
           ? null
-          : Annotations.fromJson(json['annotations'] as Map<String, dynamic>),
+          : Annotations.fromJson(
+              _readObject(json, 'annotations') as Map<String, dynamic>,
+            ),
       data: json['data'] as String,
       mimeType: json['mimeType'] as String,
       type: json['type'] as String? ?? 'audio',
@@ -731,15 +731,17 @@ Map<String, dynamic> _$AudioContentBlockToJson(AudioContentBlock instance) =>
 ResourceLinkContentBlock _$ResourceLinkContentBlockFromJson(
   Map<String, dynamic> json,
 ) => ResourceLinkContentBlock(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  annotations: json['annotations'] == null
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  annotations: _readObject(json, 'annotations') == null
       ? null
-      : Annotations.fromJson(json['annotations'] as Map<String, dynamic>),
-  description: json['description'] as String?,
-  mimeType: json['mimeType'] as String?,
+      : Annotations.fromJson(
+          _readObject(json, 'annotations') as Map<String, dynamic>,
+        ),
+  description: _optionalString(json['description']),
+  mimeType: _optionalString(json['mimeType']),
   name: json['name'] as String,
-  size: (json['size'] as num?)?.toInt(),
-  title: json['title'] as String?,
+  size: _optionalWireInteger(json['size']),
+  title: _optionalString(json['title']),
   uri: json['uri'] as String,
   type: json['type'] as String? ?? 'resource_link',
 );
@@ -761,10 +763,12 @@ Map<String, dynamic> _$ResourceLinkContentBlockToJson(
 ResourceContentBlock _$ResourceContentBlockFromJson(
   Map<String, dynamic> json,
 ) => ResourceContentBlock(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  annotations: json['annotations'] == null
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  annotations: _readObject(json, 'annotations') == null
       ? null
-      : Annotations.fromJson(json['annotations'] as Map<String, dynamic>),
+      : Annotations.fromJson(
+          _readObject(json, 'annotations') as Map<String, dynamic>,
+        ),
   resource: json['resource'] as Object,
   type: json['type'] as String? ?? 'resource',
 );
@@ -781,33 +785,35 @@ Map<String, dynamic> _$ResourceContentBlockToJson(
 };
 
 ToolCall _$ToolCallFromJson(Map<String, dynamic> json) => ToolCall(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  content: (json['content'] as List<dynamic>?)
-      ?.map(
-        (e) => const ToolCallContentConverter().fromJson(
-          e as Map<String, dynamic>,
-        ),
-      )
-      .toList(),
-  kind: $enumDecodeNullable(_$ToolKindEnumMap, json['kind']),
-  locations: (json['locations'] as List<dynamic>?)
-      ?.map((e) => ToolCallLocation.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  content: _decodeToolCallContent(
+    _defaultMalformedOptionalList(json, 'content'),
+  ),
+  kind: $enumDecodeNullable(
+    _$ToolKindEnumMap,
+    json['kind'],
+    unknownValue: JsonKey.nullForUndefinedEnumValue,
+  ),
+  locations: _decodeToolCallLocations(
+    _defaultMalformedOptionalList(json, 'locations'),
+  ),
   rawInput: json['rawInput'],
   rawOutput: json['rawOutput'],
-  status: $enumDecodeNullable(_$ToolCallStatusEnumMap, json['status']),
+  status: $enumDecodeNullable(
+    _$ToolCallStatusEnumMap,
+    json['status'],
+    unknownValue: JsonKey.nullForUndefinedEnumValue,
+  ),
   title: json['title'] as String,
-  name: json['name'] as String?,
+  name: _optionalString(json['name']),
   toolCallId: json['toolCallId'] as String,
 );
 
 Map<String, dynamic> _$ToolCallToJson(ToolCall instance) => <String, dynamic>{
   '_meta': ?instance.meta,
-  'content': instance.content
-      ?.map(const ToolCallContentConverter().toJson)
-      .toList(),
+  'content': ?_encodeToolCallContent(instance.content),
   'kind': _$ToolKindEnumMap[instance.kind],
-  'locations': instance.locations,
+  'locations': ?instance.locations,
   'rawInput': instance.rawInput,
   'rawOutput': instance.rawOutput,
   'status': _$ToolCallStatusEnumMap[instance.status],
@@ -855,7 +861,7 @@ Map<String, dynamic> _$SetSessionModelRequestToJson(
 WriteTextFileRequest _$WriteTextFileRequestFromJson(
   Map<String, dynamic> json,
 ) => WriteTextFileRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   path: json['path'] as String,
   content: json['content'] as String,
@@ -872,7 +878,7 @@ Map<String, dynamic> _$WriteTextFileRequestToJson(
 
 ReadTextFileRequest _$ReadTextFileRequestFromJson(Map<String, dynamic> json) =>
     ReadTextFileRequest(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       sessionId: json['sessionId'] as String,
       path: json['path'] as String,
       line: (json['line'] as num?)?.toInt(),
@@ -892,7 +898,7 @@ Map<String, dynamic> _$ReadTextFileRequestToJson(
 RequestPermissionRequest _$RequestPermissionRequestFromJson(
   Map<String, dynamic> json,
 ) => RequestPermissionRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   options: (json['options'] as List<dynamic>)
       .map((e) => PermissionOption.fromJson(e as Map<String, dynamic>))
@@ -934,32 +940,30 @@ const _$PermissionOptionKindEnumMap = {
 
 ToolCallUpdate _$ToolCallUpdateFromJson(Map<String, dynamic> json) =>
     ToolCallUpdate(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      content: (json['content'] as List<dynamic>?)
-          ?.map(
-            (e) => const ToolCallContentConverter().fromJson(
-              e as Map<String, dynamic>,
-            ),
-          )
-          .toList(),
-      kind: $enumDecodeNullable(_$ToolKindEnumMap, json['kind']),
-      locations: (json['locations'] as List<dynamic>?)
-          ?.map((e) => ToolCallLocation.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+      content: _decodeToolCallContent(json['content']),
+      kind: $enumDecodeNullable(
+        _$ToolKindEnumMap,
+        json['kind'],
+        unknownValue: JsonKey.nullForUndefinedEnumValue,
+      ),
+      locations: _decodeToolCallLocations(json['locations']),
       rawInput: json['rawInput'],
       rawOutput: json['rawOutput'],
-      status: $enumDecodeNullable(_$ToolCallStatusEnumMap, json['status']),
-      title: json['title'] as String?,
-      name: json['name'] as String?,
+      status: $enumDecodeNullable(
+        _$ToolCallStatusEnumMap,
+        json['status'],
+        unknownValue: JsonKey.nullForUndefinedEnumValue,
+      ),
+      title: _optionalString(json['title']),
+      name: _optionalString(json['name']),
       toolCallId: json['toolCallId'] as String,
     );
 
 Map<String, dynamic> _$ToolCallUpdateToJson(ToolCallUpdate instance) =>
     <String, dynamic>{
       '_meta': ?instance.meta,
-      'content': instance.content
-          ?.map(const ToolCallContentConverter().toJson)
-          .toList(),
+      'content': _encodeToolCallContent(instance.content),
       'kind': _$ToolKindEnumMap[instance.kind],
       'locations': instance.locations,
       'rawInput': instance.rawInput,
@@ -973,7 +977,7 @@ Map<String, dynamic> _$ToolCallUpdateToJson(ToolCallUpdate instance) =>
 CreateTerminalRequest _$CreateTerminalRequestFromJson(
   Map<String, dynamic> json,
 ) => CreateTerminalRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   command: json['command'] as String,
   args: (_defaultNullList(json, 'args') as List<dynamic>?)
@@ -1001,7 +1005,7 @@ Map<String, dynamic> _$CreateTerminalRequestToJson(
 TerminalOutputRequest _$TerminalOutputRequestFromJson(
   Map<String, dynamic> json,
 ) => TerminalOutputRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   terminalId: json['terminalId'] as String,
 );
@@ -1017,7 +1021,7 @@ Map<String, dynamic> _$TerminalOutputRequestToJson(
 ReleaseTerminalRequest _$ReleaseTerminalRequestFromJson(
   Map<String, dynamic> json,
 ) => ReleaseTerminalRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   terminalId: json['terminalId'] as String,
 );
@@ -1033,7 +1037,7 @@ Map<String, dynamic> _$ReleaseTerminalRequestToJson(
 WaitForTerminalExitRequest _$WaitForTerminalExitRequestFromJson(
   Map<String, dynamic> json,
 ) => WaitForTerminalExitRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   terminalId: json['terminalId'] as String,
 );
@@ -1049,7 +1053,7 @@ Map<String, dynamic> _$WaitForTerminalExitRequestToJson(
 KillTerminalCommandRequest _$KillTerminalCommandRequestFromJson(
   Map<String, dynamic> json,
 ) => KillTerminalCommandRequest(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   sessionId: json['sessionId'] as String,
   terminalId: json['terminalId'] as String,
 );
@@ -1971,11 +1975,13 @@ const _$StopReasonEnumMap = {
 };
 
 Cost _$CostFromJson(Map<String, dynamic> json) => Cost(
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   amount: (json['amount'] as num).toDouble(),
   currency: json['currency'] as String,
 );
 
 Map<String, dynamic> _$CostToJson(Cost instance) => <String, dynamic>{
+  '_meta': ?instance.meta,
   'amount': instance.amount,
   'currency': instance.currency,
 };
@@ -2128,7 +2134,7 @@ Map<String, dynamic> _$KillTerminalCommandResponseToJson(
 
 CancelNotification _$CancelNotificationFromJson(Map<String, dynamic> json) =>
     CancelNotification(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       sessionId: json['sessionId'] as String,
     );
 
@@ -2138,7 +2144,7 @@ Map<String, dynamic> _$CancelNotificationToJson(CancelNotification instance) =>
 CancelRequestNotification _$CancelRequestNotificationFromJson(
   Map<String, dynamic> json,
 ) => CancelRequestNotification(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   requestId: json['requestId'],
 );
 
@@ -2168,12 +2174,10 @@ Map<String, dynamic> _$ExtMethodResponseToJson(ExtMethodResponse instance) =>
     <String, dynamic>{};
 
 Annotations _$AnnotationsFromJson(Map<String, dynamic> json) => Annotations(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  audience: (json['audience'] as List<dynamic>?)
-      ?.map((e) => $enumDecode(_$RoleEnumMap, e))
-      .toList(),
-  lastModified: json['lastModified'] as String?,
-  priority: (json['priority'] as num?)?.toDouble(),
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  audience: _decodeAudience(json['audience']),
+  lastModified: _optionalString(json['lastModified']),
+  priority: _optionalWireNumber(json['priority']),
 );
 
 Map<String, dynamic> _$AnnotationsToJson(Annotations instance) =>
@@ -2189,8 +2193,8 @@ const _$RoleEnumMap = {Role.assistant: 'assistant', Role.user: 'user'};
 TextResourceContents _$TextResourceContentsFromJson(
   Map<String, dynamic> json,
 ) => TextResourceContents(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  mimeType: json['mimeType'] as String?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  mimeType: _optionalString(json['mimeType']),
   text: json['text'] as String,
   uri: json['uri'] as String,
 );
@@ -2207,8 +2211,8 @@ Map<String, dynamic> _$TextResourceContentsToJson(
 BlobResourceContents _$BlobResourceContentsFromJson(
   Map<String, dynamic> json,
 ) => BlobResourceContents(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  mimeType: json['mimeType'] as String?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  mimeType: _optionalString(json['mimeType']),
   blob: json['blob'] as String,
   uri: json['uri'] as String,
 );
@@ -2224,10 +2228,12 @@ Map<String, dynamic> _$BlobResourceContentsToJson(
 
 EmbeddedResource _$EmbeddedResourceFromJson(Map<String, dynamic> json) =>
     EmbeddedResource(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      annotations: json['annotations'] == null
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+      annotations: _readObject(json, 'annotations') == null
           ? null
-          : Annotations.fromJson(json['annotations'] as Map<String, dynamic>),
+          : Annotations.fromJson(
+              _readObject(json, 'annotations') as Map<String, dynamic>,
+            ),
       resource: const EmbeddedResourceResourceConverter().fromJson(
         json['resource'] as Map<String, dynamic>,
       ),
@@ -2245,7 +2251,7 @@ Map<String, dynamic> _$EmbeddedResourceToJson(EmbeddedResource instance) =>
 ContentToolCallContent _$ContentToolCallContentFromJson(
   Map<String, dynamic> json,
 ) => ContentToolCallContent(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   type: json['type'] as String? ?? 'content',
   content: const ContentBlockConverter().fromJson(
     json['content'] as Map<String, dynamic>,
@@ -2262,10 +2268,10 @@ Map<String, dynamic> _$ContentToolCallContentToJson(
 
 DiffToolCallContent _$DiffToolCallContentFromJson(Map<String, dynamic> json) =>
     DiffToolCallContent(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       type: json['type'] as String? ?? 'diff',
       newText: json['newText'] as String,
-      oldText: json['oldText'] as String?,
+      oldText: _optionalString(json['oldText']),
       path: json['path'] as String,
     );
 
@@ -2282,7 +2288,7 @@ Map<String, dynamic> _$DiffToolCallContentToJson(
 TerminalToolCallContent _$TerminalToolCallContentFromJson(
   Map<String, dynamic> json,
 ) => TerminalToolCallContent(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   type: json['type'] as String? ?? 'terminal',
   terminalId: json['terminalId'] as String,
 );
@@ -2311,8 +2317,8 @@ Map<String, dynamic> _$SessionToolCallContentToJson(
 
 ToolCallLocation _$ToolCallLocationFromJson(Map<String, dynamic> json) =>
     ToolCallLocation(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      line: (json['line'] as num?)?.toInt(),
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+      line: _optionalToolCallLine(json['line']),
       path: json['path'] as String,
     );
 
@@ -2324,7 +2330,7 @@ Map<String, dynamic> _$ToolCallLocationToJson(ToolCallLocation instance) =>
     };
 
 PlanEntry _$PlanEntryFromJson(Map<String, dynamic> json) => PlanEntry(
-  meta: json['_meta'] as Map<String, dynamic>?,
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
   content: json['content'] as String,
   priority: $enumDecode(_$PlanEntryPriorityEnumMap, json['priority']),
   status: $enumDecode(_$PlanEntryStatusEnumMap, json['status']),
@@ -2350,10 +2356,8 @@ const _$PlanEntryStatusEnumMap = {
 };
 
 Plan _$PlanFromJson(Map<String, dynamic> json) => Plan(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  entries: (json['entries'] as List<dynamic>)
-      .map((e) => PlanEntry.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  entries: _decodePlanEntries(_requireWireField(json, 'entries')),
 );
 
 Map<String, dynamic> _$PlanToJson(Plan instance) => <String, dynamic>{
@@ -2394,7 +2398,7 @@ Map<String, dynamic> _$AvailableCommandToJson(AvailableCommand instance) =>
 
 SessionNotification _$SessionNotificationFromJson(Map<String, dynamic> json) =>
     SessionNotification(
-      meta: json['_meta'] as Map<String, dynamic>?,
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
       sessionId: json['sessionId'] as String,
       update: const SessionUpdateConverter().fromJson(
         json['update'] as Map<String, dynamic>,
@@ -2466,23 +2470,27 @@ Map<String, dynamic> _$AgentThoughtChunkSessionUpdateToJson(
 ToolCallSessionUpdate _$ToolCallSessionUpdateFromJson(
   Map<String, dynamic> json,
 ) => ToolCallSessionUpdate(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  content: (json['content'] as List<dynamic>?)
-      ?.map(
-        (e) => const ToolCallContentConverter().fromJson(
-          e as Map<String, dynamic>,
-        ),
-      )
-      .toList(),
-  kind: $enumDecodeNullable(_$ToolKindEnumMap, json['kind']),
-  locations: (json['locations'] as List<dynamic>?)
-      ?.map((e) => ToolCallLocation.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  content: _decodeToolCallContent(
+    _defaultMalformedOptionalList(json, 'content'),
+  ),
+  kind: $enumDecodeNullable(
+    _$ToolKindEnumMap,
+    json['kind'],
+    unknownValue: JsonKey.nullForUndefinedEnumValue,
+  ),
+  locations: _decodeToolCallLocations(
+    _defaultMalformedOptionalList(json, 'locations'),
+  ),
   rawInput: json['rawInput'],
   rawOutput: json['rawOutput'],
-  status: $enumDecodeNullable(_$ToolCallStatusEnumMap, json['status']),
+  status: $enumDecodeNullable(
+    _$ToolCallStatusEnumMap,
+    json['status'],
+    unknownValue: JsonKey.nullForUndefinedEnumValue,
+  ),
   title: json['title'] as String,
-  name: json['name'] as String?,
+  name: _optionalString(json['name']),
   toolCallId: json['toolCallId'] as String,
 );
 
@@ -2490,11 +2498,9 @@ Map<String, dynamic> _$ToolCallSessionUpdateToJson(
   ToolCallSessionUpdate instance,
 ) => <String, dynamic>{
   '_meta': ?instance.meta,
-  'content': instance.content
-      ?.map(const ToolCallContentConverter().toJson)
-      .toList(),
+  'content': ?_encodeToolCallContent(instance.content),
   'kind': _$ToolKindEnumMap[instance.kind],
-  'locations': instance.locations,
+  'locations': ?instance.locations,
   'rawInput': instance.rawInput,
   'rawOutput': instance.rawOutput,
   'status': _$ToolCallStatusEnumMap[instance.status],
@@ -2506,23 +2512,23 @@ Map<String, dynamic> _$ToolCallSessionUpdateToJson(
 ToolCallUpdateSessionUpdate _$ToolCallUpdateSessionUpdateFromJson(
   Map<String, dynamic> json,
 ) => ToolCallUpdateSessionUpdate(
-  meta: json['_meta'] as Map<String, dynamic>?,
-  content: (json['content'] as List<dynamic>?)
-      ?.map(
-        (e) => const ToolCallContentConverter().fromJson(
-          e as Map<String, dynamic>,
-        ),
-      )
-      .toList(),
-  kind: $enumDecodeNullable(_$ToolKindEnumMap, json['kind']),
-  locations: (json['locations'] as List<dynamic>?)
-      ?.map((e) => ToolCallLocation.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+  content: _decodeToolCallContent(json['content']),
+  kind: $enumDecodeNullable(
+    _$ToolKindEnumMap,
+    json['kind'],
+    unknownValue: JsonKey.nullForUndefinedEnumValue,
+  ),
+  locations: _decodeToolCallLocations(json['locations']),
   rawInput: json['rawInput'],
   rawOutput: json['rawOutput'],
-  status: $enumDecodeNullable(_$ToolCallStatusEnumMap, json['status']),
-  title: json['title'] as String?,
-  name: json['name'] as String?,
+  status: $enumDecodeNullable(
+    _$ToolCallStatusEnumMap,
+    json['status'],
+    unknownValue: JsonKey.nullForUndefinedEnumValue,
+  ),
+  title: _optionalString(json['title']),
+  name: _optionalString(json['name']),
   toolCallId: json['toolCallId'] as String,
 );
 
@@ -2530,9 +2536,7 @@ Map<String, dynamic> _$ToolCallUpdateSessionUpdateToJson(
   ToolCallUpdateSessionUpdate instance,
 ) => <String, dynamic>{
   '_meta': ?instance.meta,
-  'content': instance.content
-      ?.map(const ToolCallContentConverter().toJson)
-      .toList(),
+  'content': _encodeToolCallContent(instance.content),
   'kind': _$ToolKindEnumMap[instance.kind],
   'locations': instance.locations,
   'rawInput': instance.rawInput,
@@ -2545,10 +2549,8 @@ Map<String, dynamic> _$ToolCallUpdateSessionUpdateToJson(
 
 PlanSessionUpdate _$PlanSessionUpdateFromJson(Map<String, dynamic> json) =>
     PlanSessionUpdate(
-      meta: json['_meta'] as Map<String, dynamic>?,
-      entries: (json['entries'] as List<dynamic>)
-          .map((e) => PlanEntry.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      meta: _readObject(json, '_meta') as Map<String, dynamic>?,
+      entries: _decodePlanEntries(_requireWireField(json, 'entries')),
     );
 
 Map<String, dynamic> _$PlanSessionUpdateToJson(PlanSessionUpdate instance) =>

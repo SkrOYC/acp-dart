@@ -392,14 +392,14 @@ void main() {
         throwsFormatException,
       );
       expect(
-        () => V15PlanUpdateContent.fromJson({
+        V15PlanItems.fromJson({
           'type': 'items',
           'planId': 'bad',
           'entries': [
             {'content': 'bad', 'priority': 'urgent', 'status': 'pending'},
           ],
-        }),
-        throwsFormatException,
+        }).entries,
+        isEmpty,
       );
       expect(V15PlanRemoved.fromJson({'planId': 'p4'}).toJson(), {
         'planId': 'p4',

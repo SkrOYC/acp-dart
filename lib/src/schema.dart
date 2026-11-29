@@ -7,6 +7,7 @@ import 'session_config_select_options_converter.dart';
 import 'tool_call_content_converter.dart';
 import 'mcp_server_converter.dart';
 import 'request_permission_converter.dart';
+import 'wire_list_decoder.dart';
 part 'schema.g.dart';
 part 'schema_subagents.dart';
 
@@ -201,8 +202,6 @@ class ClientCapabilities {
   @JsonKey(includeIfNull: false)
   final PlanCapabilities? plan;
   @JsonKey(includeIfNull: false)
-  final NoticeCapabilities? notices;
-  @JsonKey(includeIfNull: false)
   final AuthCapabilities? auth;
   @JsonKey(includeIfNull: false)
   final ElicitationCapabilities? elicitation;
@@ -215,15 +214,28 @@ class ClientCapabilities {
     this.meta,
     this.fs,
     this.terminal = false,
-    this.session,
+    ClientSessionCapabilities? session,
     this.subagents,
     this.plan,
-    this.notices,
+    @Deprecated('Pass notices through ClientCapabilities.session.')
+    NoticeCapabilities? notices,
     this.auth,
     this.elicitation,
     this.nes,
     this.positionEncodings,
-  });
+  }) : session = notices == null || session?.notices != null
+           ? session
+           : ClientSessionCapabilities(
+               meta: session?.meta,
+               compaction: session?.compaction,
+               configOptions: session?.configOptions,
+               notices: notices,
+             );
+
+  /// Notice support is advertised under `session.notices`.
+  @Deprecated('Read session?.notices.')
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  NoticeCapabilities? get notices => session?.notices;
 
   factory ClientCapabilities.fromJson(Map<String, dynamic> json) =>
       _clientCapabilitiesFromJson(json);
@@ -258,9 +270,19 @@ class ClientSessionCapabilities {
   final CompactionCapabilities? compaction;
   @JsonKey(includeIfNull: false)
   final SessionConfigOptionsCapabilities? configOptions;
-  ClientSessionCapabilities({this.meta, this.compaction, this.configOptions});
+
+  /// An empty object advertises support for live session notices.
+  @JsonKey(includeIfNull: false, readValue: _readObject)
+  final NoticeCapabilities? notices;
+
+  ClientSessionCapabilities({
+    this.meta,
+    this.compaction,
+    this.configOptions,
+    this.notices,
+  });
   factory ClientSessionCapabilities.fromJson(Map<String, dynamic> json) =>
-      _$ClientSessionCapabilitiesFromJson(json);
+      _$ClientSessionCapabilitiesFromJson(_normalizeClientSession(json));
   Map<String, dynamic> toJson() => _$ClientSessionCapabilitiesToJson(this);
 }
 
@@ -308,14 +330,20 @@ class PlanCapabilities {
   Map<String, dynamic> toJson() => _$PlanCapabilitiesToJson(this);
 }
 
-@JsonSerializable()
 class NoticeCapabilities {
-  @JsonKey(name: '_meta', includeIfNull: false)
   final Map<String, dynamic>? meta;
-  NoticeCapabilities({this.meta});
-  factory NoticeCapabilities.fromJson(Map<String, dynamic> json) =>
-      _$NoticeCapabilitiesFromJson(json);
-  Map<String, dynamic> toJson() => _$NoticeCapabilitiesToJson(this);
+  final Map<String, dynamic> _fields;
+
+  NoticeCapabilities({this.meta}) : _fields = const {};
+
+  NoticeCapabilities.fromJson(Map<String, dynamic> json)
+    : meta = _optionalWireObject(json['_meta']),
+      _fields = Map.of(json);
+
+  Map<String, dynamic> toJson() => {
+    ..._fields,
+    if (meta != null) '_meta': meta,
+  };
 }
 
 @JsonSerializable()
@@ -412,7 +440,7 @@ class NesSearchAndReplaceCapabilities {
 
 @JsonSerializable()
 class AuthenticateRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'methodId')
   final String methodId;
@@ -427,7 +455,7 @@ class AuthenticateRequest {
 
 @JsonSerializable(explicitToJson: true)
 class NewSessionRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String cwd;
   @JsonKey(includeIfNull: false, readValue: _defaultNullList)
@@ -455,7 +483,7 @@ class NewSessionRequest {
 /// Client-provided instructions for a new, loaded, or resumed session.
 @JsonSerializable()
 class SystemPrompt {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
   /// The mode is `append` or `override`. Unknown values can be forwarded.
@@ -581,7 +609,7 @@ class EnvVariable {
 
 @JsonSerializable(explicitToJson: true)
 class LoadSessionRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String cwd;
   @JsonKey(includeIfNull: false, readValue: _defaultNullList)
@@ -609,7 +637,7 @@ class LoadSessionRequest {
 }
 
 abstract class SessionCloneRequestBase {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String cwd;
   @JsonKey(includeIfNull: false)
@@ -645,7 +673,7 @@ class ForkSessionRequest extends SessionCloneRequestBase {
 
 @JsonSerializable()
 class ListSessionsRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String? cursor;
   final String? cwd;
@@ -660,7 +688,7 @@ class ListSessionsRequest {
 
 @JsonSerializable()
 class DeleteSessionRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final SessionId sessionId;
   DeleteSessionRequest({this.meta, required this.sessionId});
@@ -681,7 +709,7 @@ class DeleteSessionResponse {
 
 @JsonSerializable()
 class CloseSessionRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final SessionId sessionId;
   CloseSessionRequest({this.meta, required this.sessionId});
@@ -805,9 +833,7 @@ class CreateElicitationRequest {
           : ElicitationSchema.fromJson(
               Map<String, dynamic>.from(json['requestedSchema'] as Map),
             ),
-      meta: json['_meta'] == null
-          ? null
-          : Map<String, dynamic>.from(json['_meta'] as Map),
+      meta: _optionalWireObject(json['_meta']),
       extensionFields: extras,
       requestIdSpecified: json.containsKey('requestId'),
     );
@@ -859,7 +885,7 @@ class ResumeSessionRequest extends SessionCloneRequestBase {
 
 @JsonSerializable()
 class SetSessionModeRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final String modeId;
@@ -878,7 +904,7 @@ class SetSessionModeRequest {
 
 @JsonSerializable()
 class SetSessionConfigOptionRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final SessionId sessionId;
   final SessionConfigId configId;
@@ -915,7 +941,7 @@ class SetSessionConfigOptionRequest {
 
 @JsonSerializable()
 class PromptRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
   /// The ID of the session this prompt belongs to
@@ -950,8 +976,9 @@ abstract class ContentBlock {}
 
 @JsonSerializable()
 class TextContentBlock extends ContentBlock {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(readValue: _readObject)
   final Annotations? annotations;
   final String text;
   @JsonKey(name: 'type')
@@ -985,11 +1012,13 @@ class TextContentBlock extends ContentBlock {
 
 @JsonSerializable()
 class ImageContentBlock extends ContentBlock {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(readValue: _readObject)
   final Annotations? annotations;
   final String data;
   final String mimeType;
+  @JsonKey(fromJson: _optionalString)
   final String? uri;
   @JsonKey(name: 'type')
   final String type;
@@ -1026,8 +1055,9 @@ class ImageContentBlock extends ContentBlock {
 
 @JsonSerializable()
 class AudioContentBlock extends ContentBlock {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(readValue: _readObject)
   final Annotations? annotations;
   final String data;
   final String mimeType;
@@ -1050,13 +1080,18 @@ class AudioContentBlock extends ContentBlock {
 
 @JsonSerializable()
 class ResourceLinkContentBlock extends ContentBlock {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(readValue: _readObject)
   final Annotations? annotations;
+  @JsonKey(fromJson: _optionalString)
   final String? description;
+  @JsonKey(fromJson: _optionalString)
   final String? mimeType;
   final String name;
+  @JsonKey(fromJson: _optionalWireInteger)
   final int? size;
+  @JsonKey(fromJson: _optionalString)
   final String? title;
   final String uri;
   @JsonKey(name: 'type')
@@ -1110,8 +1145,9 @@ class ResourceLinkContentBlock extends ContentBlock {
 
 @JsonSerializable()
 class ResourceContentBlock extends ContentBlock {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(readValue: _readObject)
   final Annotations? annotations;
   @EmbeddedResourceResourceConverter()
   final EmbeddedResourceResource resource;
@@ -1133,17 +1169,29 @@ class ResourceContentBlock extends ContentBlock {
 
 @JsonSerializable()
 class ToolCall {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
-  @ToolCallContentConverter()
+  @JsonKey(
+    fromJson: _decodeToolCallContent,
+    toJson: _encodeToolCallContent,
+    readValue: _defaultMalformedOptionalList,
+    includeIfNull: false,
+  )
   final List<ToolCallContent>? content;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolKind? kind;
+  @JsonKey(
+    fromJson: _decodeToolCallLocations,
+    readValue: _defaultMalformedOptionalList,
+    includeIfNull: false,
+  )
   final List<ToolCallLocation>? locations;
   final Object? rawInput;
   final Object? rawOutput;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolCallStatus? status;
   final String title;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? name;
   final String toolCallId;
 
@@ -1188,7 +1236,7 @@ class SetSessionModelRequest {
 
 @JsonSerializable()
 class WriteTextFileRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final String path;
@@ -1209,7 +1257,7 @@ class WriteTextFileRequest {
 
 @JsonSerializable()
 class ReadTextFileRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final String path;
@@ -1234,7 +1282,7 @@ class ReadTextFileRequest {
 
 @JsonSerializable()
 class RequestPermissionRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final List<PermissionOption> options;
@@ -1288,17 +1336,21 @@ enum PermissionOptionKind {
 
 @JsonSerializable()
 class ToolCallUpdate {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
-  @ToolCallContentConverter()
+  @JsonKey(fromJson: _decodeToolCallContent, toJson: _encodeToolCallContent)
   final List<ToolCallContent>? content;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolKind? kind;
+  @JsonKey(fromJson: _decodeToolCallLocations)
   final List<ToolCallLocation>? locations;
   final Object? rawInput;
   final Object? rawOutput;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolCallStatus? status;
+  @JsonKey(fromJson: _optionalString)
   final String? title;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? name;
   final String toolCallId;
 
@@ -1323,7 +1375,7 @@ class ToolCallUpdate {
 
 @JsonSerializable()
 class CreateTerminalRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
 
@@ -1376,7 +1428,7 @@ class CreateTerminalRequest {
 
 @JsonSerializable()
 class TerminalOutputRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final String terminalId;
@@ -1395,7 +1447,7 @@ class TerminalOutputRequest {
 
 @JsonSerializable()
 class ReleaseTerminalRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final String terminalId;
@@ -1414,7 +1466,7 @@ class ReleaseTerminalRequest {
 
 @JsonSerializable()
 class WaitForTerminalExitRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final String terminalId;
@@ -1433,7 +1485,7 @@ class WaitForTerminalExitRequest {
 
 @JsonSerializable()
 class KillTerminalCommandRequest {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   final String sessionId;
   final String terminalId;
@@ -2409,10 +2461,12 @@ class PromptResponse {
 
 @JsonSerializable()
 class Cost {
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
+  final Map<String, dynamic>? meta;
   final double amount;
   final String currency;
 
-  Cost({required this.amount, required this.currency});
+  Cost({this.meta, required this.amount, required this.currency});
 
   factory Cost.fromJson(Map<String, dynamic> json) => _$CostFromJson(json);
 
@@ -2607,7 +2661,7 @@ class KillTerminalCommandResponse {
 /// See protocol docs: [Cancellation](https://agentclientprotocol.com/protocol/prompt-turn#cancellation)
 @JsonSerializable()
 class CancelNotification {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
   /// The ID of the session to cancel operations for.
@@ -2626,7 +2680,7 @@ class CancelNotification {
 /// See protocol docs: [Request Cancellation](https://agentclientprotocol.com/protocol/draft/schema#cancelrequestnotification)
 @JsonSerializable()
 class CancelRequestNotification {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
   /// The request identifier to cancel (JSON-RPC Request ID).
@@ -2680,10 +2734,13 @@ abstract class AgentResponse {}
 /// Optional annotations for the client. The client can use annotations to inform how objects are used or displayed
 @JsonSerializable()
 class Annotations {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(fromJson: _decodeAudience)
   final List<Role>? audience;
+  @JsonKey(fromJson: _optionalString)
   final String? lastModified;
+  @JsonKey(fromJson: _optionalWireNumber)
   final double? priority;
 
   Annotations({this.meta, this.audience, this.lastModified, this.priority});
@@ -2697,8 +2754,9 @@ class Annotations {
 /// Text-based resource contents.
 @JsonSerializable()
 class TextResourceContents extends EmbeddedResourceResource {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(fromJson: _optionalString)
   final String? mimeType;
   final String text;
   final String uri;
@@ -2719,8 +2777,9 @@ class TextResourceContents extends EmbeddedResourceResource {
 /// Binary resource contents.
 @JsonSerializable()
 class BlobResourceContents extends EmbeddedResourceResource {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(fromJson: _optionalString)
   final String? mimeType;
   final String blob;
   final String uri;
@@ -2743,8 +2802,9 @@ abstract class EmbeddedResourceResource {}
 
 @JsonSerializable()
 class EmbeddedResource {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(readValue: _readObject)
   final Annotations? annotations;
   @EmbeddedResourceResourceConverter()
   final EmbeddedResourceResource resource;
@@ -2767,7 +2827,7 @@ abstract class ToolCallContent {}
 
 @JsonSerializable()
 class ContentToolCallContent extends ToolCallContent {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'type', defaultValue: 'content')
   final String type;
@@ -2788,11 +2848,12 @@ class ContentToolCallContent extends ToolCallContent {
 
 @JsonSerializable()
 class DiffToolCallContent extends ToolCallContent {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'type', defaultValue: 'diff')
   final String type;
   final String newText;
+  @JsonKey(fromJson: _optionalString)
   final String? oldText;
   final String path;
 
@@ -2812,7 +2873,7 @@ class DiffToolCallContent extends ToolCallContent {
 
 @JsonSerializable()
 class TerminalToolCallContent extends ToolCallContent {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
   @JsonKey(name: 'type', defaultValue: 'terminal')
   final String type;
@@ -2860,10 +2921,11 @@ class SessionToolCallContent extends ToolCallContent {
 /// See protocol docs: [Following the Agent](https://agentclientprotocol.com/protocol/tool-calls#following-the-agent)
 @JsonSerializable()
 class ToolCallLocation {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
   /// Optional line number within the file.
+  @JsonKey(fromJson: _optionalToolCallLine)
   final int? line;
 
   /// The file path being accessed or modified.
@@ -2884,7 +2946,7 @@ class ToolCallLocation {
 /// See protocol docs: [Plan Entries](https://agentclientprotocol.com/protocol/agent-plan#plan-entries)
 @JsonSerializable()
 class PlanEntry {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
   final String content;
@@ -2910,8 +2972,9 @@ class PlanEntry {
 
 @JsonSerializable()
 class Plan {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(fromJson: _decodePlanEntries, readValue: _requireWireField)
   final List<PlanEntry> entries;
 
   Plan({this.meta, required this.entries});
@@ -2994,7 +3057,7 @@ class AvailableCommand {
 /// See protocol docs: [Agent Reports Output](https://agentclientprotocol.com/protocol/prompt-turn#3-agent-reports-output)
 @JsonSerializable()
 class SessionNotification {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
 
   /// The ID of the session this update pertains to.
@@ -3083,17 +3146,29 @@ abstract class SessionUpdate {}
 
 @JsonSerializable()
 class ToolCallSessionUpdate extends SessionUpdate {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
-  @ToolCallContentConverter()
+  @JsonKey(
+    fromJson: _decodeToolCallContent,
+    toJson: _encodeToolCallContent,
+    readValue: _defaultMalformedOptionalList,
+    includeIfNull: false,
+  )
   final List<ToolCallContent>? content;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolKind? kind;
+  @JsonKey(
+    fromJson: _decodeToolCallLocations,
+    readValue: _defaultMalformedOptionalList,
+    includeIfNull: false,
+  )
   final List<ToolCallLocation>? locations;
   final Object? rawInput;
   final Object? rawOutput;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolCallStatus? status;
   final String title;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? name;
   final String toolCallId;
 
@@ -3118,17 +3193,21 @@ class ToolCallSessionUpdate extends SessionUpdate {
 
 @JsonSerializable()
 class ToolCallUpdateSessionUpdate extends SessionUpdate {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
-  @ToolCallContentConverter()
+  @JsonKey(fromJson: _decodeToolCallContent, toJson: _encodeToolCallContent)
   final List<ToolCallContent>? content;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolKind? kind;
+  @JsonKey(fromJson: _decodeToolCallLocations)
   final List<ToolCallLocation>? locations;
   final Object? rawInput;
   final Object? rawOutput;
+  @JsonKey(unknownEnumValue: JsonKey.nullForUndefinedEnumValue)
   final ToolCallStatus? status;
+  @JsonKey(fromJson: _optionalString)
   final String? title;
-  @JsonKey(includeIfNull: false)
+  @JsonKey(includeIfNull: false, fromJson: _optionalString)
   final String? name;
   final String toolCallId;
 
@@ -3153,8 +3232,9 @@ class ToolCallUpdateSessionUpdate extends SessionUpdate {
 
 @JsonSerializable()
 class PlanSessionUpdate extends SessionUpdate {
-  @JsonKey(name: '_meta', includeIfNull: false)
+  @JsonKey(name: '_meta', includeIfNull: false, readValue: _readObject)
   final Map<String, dynamic>? meta;
+  @JsonKey(fromJson: _decodePlanEntries, readValue: _requireWireField)
   final List<PlanEntry> entries;
 
   PlanSessionUpdate({this.meta, required this.entries});
@@ -3297,18 +3377,77 @@ int? _optionalUnsignedInteger(Object? value, String field, {int? max}) {
 Object? _defaultNullList(Map<dynamic, dynamic> json, String key) =>
     json.containsKey(key) ? json[key] ?? const [] : null;
 
-Object _requiredDefaultNullList(Map<dynamic, dynamic> json, String key) {
-  if (!json.containsKey(key)) {
-    throw FormatException('Missing required field "$key"');
-  }
-  return json[key] ?? const [];
-}
+Object _requiredDefaultNullList(Map<dynamic, dynamic> json, String key) =>
+    _requireWireField(json, key) ?? const [];
 
 Map<String, dynamic> _wireObject(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
 
 Map<String, dynamic>? _optionalWireObject(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : null;
+
+Object? _readObject(Map json, String key) => _optionalWireObject(json[key]);
+
+int? _optionalWireInteger(Object? value) {
+  if (value is int) return value;
+  if (value is double &&
+      value >= -9223372036854775808.0 &&
+      value < 9223372036854775808.0 &&
+      value == value.truncateToDouble()) {
+    return value.toInt();
+  }
+  return null;
+}
+
+double? _optionalWireNumber(Object? value) =>
+    value is num && value.isFinite ? value.toDouble() : null;
+
+List<Role>? _decodeAudience(Object? value) {
+  if (value is! List) return null;
+  return [
+    for (final item in value)
+      if ($enumDecodeNullable(
+            _$RoleEnumMap,
+            item,
+            unknownValue: JsonKey.nullForUndefinedEnumValue,
+          )
+          case final role?)
+        role,
+  ];
+}
+
+// A new tool call defaults a present invalid list to empty. Tool call updates
+// leave malformed lists unspecified.
+Object? _defaultMalformedOptionalList(Map json, String key) {
+  if (!json.containsKey(key)) return null;
+  final value = json[key];
+  return value is List ? value : const [];
+}
+
+List<ToolCallContent>? _decodeToolCallContent(Object? value) =>
+    decodeValidWireList(value, const ToolCallContentConverter().fromJson);
+
+List<Map<String, dynamic>>? _encodeToolCallContent(
+  List<ToolCallContent>? value,
+) => value?.map(const ToolCallContentConverter().toJson).toList();
+
+List<ToolCallLocation>? _decodeToolCallLocations(Object? value) =>
+    decodeValidWireList(value, ToolCallLocation.fromJson);
+
+int? _optionalToolCallLine(Object? value) {
+  final line = _optionalWireInteger(value);
+  return line != null && line >= 0 && line <= 4294967295 ? line : null;
+}
+
+Object? _requireWireField(Map json, String key) {
+  if (!json.containsKey(key)) {
+    throw FormatException('Missing required field "$key"');
+  }
+  return json[key];
+}
+
+List<PlanEntry> _decodePlanEntries(Object? value) =>
+    decodeValidWireList(value, PlanEntry.fromJson) ?? [];
 
 Map<String, dynamic> _normalizeOptionalObjects(
   Map<String, dynamic> value,
@@ -3330,11 +3469,8 @@ Map<String, dynamic> _normalizeOptionalObjects(
   return normalized;
 }
 
-Map<String, dynamic>? _normalizeClientSession(
-  Map<String, dynamic>? session,
-  Map<String, dynamic>? configOptions,
-) {
-  if (session == null) return null;
+Map<String, dynamic> _normalizeClientSession(Map<String, dynamic> session) {
+  final configOptions = _optionalWireObject(session['configOptions']);
   final normalized = _normalizeOptionalObjects(session, [
     'compaction',
     'configOptions',
@@ -3377,11 +3513,9 @@ ClientCapabilities _clientCapabilitiesFromJson(Map<String, dynamic> json) {
   final fs = _wireObject(json['fs']);
   final auth = _wireObject(json['auth']);
   final session = _optionalWireObject(json['session']);
-  final configOptions = _optionalWireObject(session?['configOptions']);
   final subagents = _optionalWireObject(json['subagents']);
   final elicitation = _optionalWireObject(json['elicitation']);
   final plan = _optionalWireObject(json['plan']);
-  final notices = _optionalWireObject(json['notices']);
   final clientNes = _optionalWireObject(json['nes']);
   final positionEncodings = json['positionEncodings'];
   if (fs.containsKey('_meta')) {
@@ -3395,7 +3529,7 @@ ClientCapabilities _clientCapabilitiesFromJson(Map<String, dynamic> json) {
       'writeTextFile': _boolOrFalse(fs['writeTextFile']),
     },
     'terminal': _boolOrFalse(json['terminal']),
-    'session': _normalizeClientSession(session, configOptions),
+    'session': session,
     'subagents': subagents,
     'auth': _normalizeOptionalObjects(auth, const [])
       ..['terminal'] = _boolOrFalse(auth['terminal']),
@@ -3403,9 +3537,6 @@ ClientCapabilities _clientCapabilitiesFromJson(Map<String, dynamic> json) {
         ? null
         : _normalizeOptionalObjects(elicitation, ['form', 'url']),
     'plan': plan == null ? null : _normalizeOptionalObjects(plan, const []),
-    'notices': notices == null
-        ? null
-        : _normalizeOptionalObjects(notices, const []),
     'nes': clientNes == null
         ? null
         : _normalizeOptionalObjects(clientNes, [

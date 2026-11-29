@@ -479,7 +479,6 @@ void main() {
           'elicitation': 'bad',
           'plan': 'bad',
           'nes': 'bad',
-          'notices': 'bad',
           'positionEncodings': 'bad',
           '_meta': {'client': 'keep'},
         },
@@ -492,7 +491,6 @@ void main() {
       expect(client.elicitation, isNull);
       expect(client.plan, isNull);
       expect(client.nes, isNull);
-      expect(client.notices, isNull);
       expect(client.positionEncodings, isEmpty);
       expect(client.meta, {'client': 'keep'});
 
@@ -527,6 +525,7 @@ void main() {
             'configOptions': {
               'boolean': {'_meta': 'bad'},
             },
+            'notices': 'bad',
           },
           'elicitation': {
             'form': {'_meta': 'bad'},
@@ -544,6 +543,7 @@ void main() {
         nestedClientCapabilities.session?.configOptions?.boolean?.meta,
         isNull,
       );
+      expect(nestedClientCapabilities.session?.notices, isNull);
       expect(nestedClientCapabilities.elicitation?.form?.meta, isNull);
       expect(nestedClientCapabilities.elicitation?.url?.meta, {'url': 'keep'});
       expect(nestedClientCapabilities.nes?.jump, isNull);

@@ -1,6 +1,7 @@
 // Payloads introduced in the TypeScript SDK v1.5 schema.
 import 'schema.dart';
 import 'content_block_converter.dart';
+import 'wire_list_decoder.dart';
 
 typedef V15Json = Map<String, dynamic>;
 
@@ -13,6 +14,12 @@ Object? _metaValue(V15Json json) {
   final value = json['_meta'];
   if (value != null) _map(value, '_meta');
   return value;
+}
+
+V15Json _normalizePlanMeta(V15Json json) {
+  final meta = json['_meta'];
+  if (meta == null || meta is V15Json) return json;
+  return Map.of(json)..remove('_meta');
 }
 
 List<Object?> _list(Object? value, String field) {
@@ -978,6 +985,7 @@ class V15PlanEntry {
     V15Json? extras,
   }) : extras = extras ?? {};
   factory V15PlanEntry.fromJson(V15Json json) {
+    json = _normalizePlanMeta(json);
     final priority = json['priority'] as String;
     final status = json['status'] as String;
     if (!{'high', 'medium', 'low'}.contains(priority)) {
@@ -1015,15 +1023,19 @@ class V15PlanItems extends V15PlanUpdateContent {
   }) : extras = extras ?? {};
   @override
   String get type => 'items';
-  factory V15PlanItems.fromJson(V15Json json) => V15PlanItems(
-    planId: json['planId'] as String,
-    entries: _objectList(
-      json['entries'],
-      'entries',
-    ).map(V15PlanEntry.fromJson).toList(),
-    meta: _metaValue(json),
-    extras: _extras(json, {'type', 'planId', 'entries', '_meta'}),
-  );
+  factory V15PlanItems.fromJson(V15Json json) {
+    json = _normalizePlanMeta(json);
+    if (!json.containsKey('entries')) {
+      throw const FormatException('Missing required field "entries"');
+    }
+    return V15PlanItems(
+      planId: json['planId'] as String,
+      entries:
+          decodeValidWireList(json['entries'], V15PlanEntry.fromJson) ?? [],
+      meta: _metaValue(json),
+      extras: _extras(json, {'type', 'planId', 'entries', '_meta'}),
+    );
+  }
   @override
   V15Json toJson() => _encode(extras, {
     'type': type,
@@ -1047,12 +1059,15 @@ class V15PlanFile extends V15PlanUpdateContent {
   }) : extras = extras ?? {};
   @override
   String get type => 'file';
-  factory V15PlanFile.fromJson(V15Json json) => V15PlanFile(
-    planId: json['planId'] as String,
-    uri: json['uri'] as String,
-    meta: _metaValue(json),
-    extras: _extras(json, {'type', 'planId', 'uri', '_meta'}),
-  );
+  factory V15PlanFile.fromJson(V15Json json) {
+    json = _normalizePlanMeta(json);
+    return V15PlanFile(
+      planId: json['planId'] as String,
+      uri: json['uri'] as String,
+      meta: _metaValue(json),
+      extras: _extras(json, {'type', 'planId', 'uri', '_meta'}),
+    );
+  }
   @override
   V15Json toJson() => _encode(extras, {
     'type': type,
@@ -1078,17 +1093,20 @@ class V15PlanMarkdown extends V15PlanUpdateContent {
   }) : extras = extras ?? {};
   @override
   String get type => 'markdown';
-  factory V15PlanMarkdown.fromJson(V15Json json) => V15PlanMarkdown(
-    planId: json['planId'] as String,
-    content: json['content'] as String,
-    path: json['path'] is String ? json['path'] as String : null,
-    meta: _metaValue(json),
-    extras: _extras(
-      json,
-      {'type', 'planId', 'content', 'path', '_meta'},
-      {'path'},
-    ),
-  );
+  factory V15PlanMarkdown.fromJson(V15Json json) {
+    json = _normalizePlanMeta(json);
+    return V15PlanMarkdown(
+      planId: json['planId'] as String,
+      content: json['content'] as String,
+      path: json['path'] is String ? json['path'] as String : null,
+      meta: _metaValue(json),
+      extras: _extras(
+        json,
+        {'type', 'planId', 'content', 'path', '_meta'},
+        {'path'},
+      ),
+    );
+  }
   @override
   V15Json toJson() => _encode(extras, {
     'type': type,
@@ -1113,11 +1131,14 @@ class V15PlanUpdate {
   final V15Json extras;
   V15PlanUpdate({required this.plan, this.meta, V15Json? extras})
     : extras = extras ?? {};
-  factory V15PlanUpdate.fromJson(V15Json json) => V15PlanUpdate(
-    plan: V15PlanUpdateContent.fromJson(_map(json['plan'], 'plan')),
-    meta: _metaValue(json),
-    extras: _extras(json, {'plan', '_meta'}),
-  );
+  factory V15PlanUpdate.fromJson(V15Json json) {
+    json = _normalizePlanMeta(json);
+    return V15PlanUpdate(
+      plan: V15PlanUpdateContent.fromJson(_map(json['plan'], 'plan')),
+      meta: _metaValue(json),
+      extras: _extras(json, {'plan', '_meta'}),
+    );
+  }
   V15Json toJson() => _encode(extras, {
     'plan': plan.toJson(),
     if (meta != null || extras.containsKey('_meta')) '_meta': meta,
@@ -1209,11 +1230,14 @@ class V15PlanRemoved {
   final V15Json extras;
   V15PlanRemoved({required this.planId, this.meta, V15Json? extras})
     : extras = extras ?? {};
-  factory V15PlanRemoved.fromJson(V15Json json) => V15PlanRemoved(
-    planId: json['planId'] as String,
-    meta: _metaValue(json),
-    extras: _extras(json, {'planId', '_meta'}),
-  );
+  factory V15PlanRemoved.fromJson(V15Json json) {
+    json = _normalizePlanMeta(json);
+    return V15PlanRemoved(
+      planId: json['planId'] as String,
+      meta: _metaValue(json),
+      extras: _extras(json, {'planId', '_meta'}),
+    );
+  }
   V15Json toJson() => _encode(extras, {
     'planId': planId,
     if (meta != null || extras.containsKey('_meta')) '_meta': meta,
